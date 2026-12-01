@@ -25,6 +25,9 @@ import { selectGenerationScope } from '../src/lib/job/scope.js';
 import { clearJobRecords, listJobRecords, loadJobRecord, saveJobRecord, type JobRecord } from '../src/lib/job/store.js';
 import { loadCatalog, type Catalog } from '../src/lib/data/catalog.js';
 
+import { buildBillingResponse } from '../src/lib/billing/bill.js';
+import { getUsdCnyRate } from '../src/lib/billing/rate.js';
+import { getBillingId, readTextUsage, runWithBillingId } from '../src/lib/billing/usage.js';
 import { createZip } from '../src/lib/export/zip.js';
 import { describeProduct } from '../src/lib/llm/describe.js';
 import { withRateLimitRetry } from '../src/lib/llm/retry.js';
@@ -150,8 +153,20 @@ function buildJobRecord(
   status: JobRecord['status'],
   compiled: CompileResult,
   items: JobRecord['items'],
+  billingId?: string,
+  model?: string,
 ): JobRecord {
-  return { id, productName, provider: providerId, status, createdAt: Date.now(), compiled, items };
+  return {
+    id,
+    productName,
+    provider: providerId,
+    status,
+    createdAt: Date.now(),
+    compiled,
+    items,
+    ...(billingId ? { billingId } : {}),
+    ...(model ? { model } : {}),
+  };
 }
 
 function patchJobItem(jobId: string, unitKey: string, image: string): void {
@@ -173,6 +188,7 @@ function launchJob(options: {
   referenceImages: string[];
   completed?: Record<string, string>;
   suiteId?: string;
+  billingId?: string;
 }): void {
   const state: JobState = { events: [], done: false };
   jobStates.set(options.jobId, state);
@@ -234,6 +250,8 @@ function launchJob(options: {
               error: item.error,
               meta: item.meta,
               })),
+            options.billingId,
+            options.provider.model,
           ),
           JOBS_DIR,
         );
@@ -250,6 +268,8 @@ async function persistRunningJob(
   productName: string,
   providerId: string,
   compiled: CompileResult,
+  billingId?: string,
+  model?: string,
 ): Promise<void> {
   await saveJobRecord(
     buildJobRecord(
@@ -264,6 +284,8 @@ async function persistRunningJob(
         role: prompt.role,
         name: prompt.name,
       })),
+      billingId,
+      model,
     ),
     JOBS_DIR,
   );
@@ -285,6 +307,7 @@ async function resumeIncompleteJobs(): Promise<void> {
       compiled: record.compiled,
       referenceImages: [],
       completed,
+      billingId: record.billingId,
     });
     console.log(`续跑未完成任务：${record.id}（已完成 ${Object.keys(completed).length}/${record.items.length} 项）`);
   }
@@ -880,7 +903,8 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         });
       }
       const jobId = randomUUID();
-      await persistRunningJob(jobId, parsed.data.productName, provider.id, compiled);
+      const billingId = getBillingId();
+      await persistRunningJob(jobId, parsed.data.productName, provider.id, compiled, billingId, provider.model);
       launchJob({
         jobId,
         productName: parsed.data.productName,
@@ -888,6 +912,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         compiled,
         referenceImages: parsed.data.referenceImages ?? [],
         suiteId: parsed.data.suiteId,
+        billingId,
       });
 
       sendJson(res, 202, {
@@ -910,7 +935,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
   if (req.method === 'POST' && /^\/api\/jobs\/[^/]+\/regenerate$/.test(pathname)) {
     try {
       const jobId = pathname.split('/')[3]!;
-      const body = (await readJson(req)) as { unitKey?: string; prompt?: string; referenceImages?: unknown };
+      const body = (await readJson(req)) as {
+        unitKey?: string;
+        prompt?: string;
+        negativePrompt?: string;
+        referenceImages?: unknown;
+      };
       const record = await loadJobRecord(JOBS_DIR, jobId);
       if (!record?.compiled) {
         sendError(res, 404, 'JOB_NOT_FOUND', '任务记录不存在或未保存提示词');
@@ -922,10 +952,13 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         return;
       }
       const prompt = typeof body.prompt === 'string' && body.prompt.trim() ? body.prompt : target.prompt;
+      const negativePrompt = typeof body.negativePrompt === 'string'
+        ? body.negativePrompt.trim()
+        : target.negativePrompt;
       const provider = await resolveRuntimeImageProvider();
       const result = await provider.generate({
         prompt,
-        negativePrompt: target.negativePrompt,
+        negativePrompt,
         ratio: target.ratio as ImageRatio,
         unit: { role: target.role, name: target.name },
         visual: record.compiled.globalVisual,
@@ -960,6 +993,27 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       sendJson(res, 200, { removed });
     } catch (error) {
       sendError(res, 500, 'JOBS_CLEAR_FAILED', error instanceof Error ? error.message : '清除历史记录失败');
+    }
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/exchange-rate') {
+    try {
+      sendJson(res, 200, await getUsdCnyRate());
+    } catch (error) {
+      sendError(res, 500, 'EXCHANGE_RATE_FAILED', error instanceof Error ? error.message : '读取汇率失败');
+    }
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/billing') {
+    try {
+      const records = await listJobRecords(JOBS_DIR);
+      const usage = await Promise.all(records.map((record) => readTextUsage(record.billingId)));
+      const rate = await getUsdCnyRate();
+      sendJson(res, 200, buildBillingResponse(records, usage, rate));
+    } catch (error) {
+      sendError(res, 500, 'BILLING_FAILED', error instanceof Error ? error.message : '读取账单失败');
     }
     return;
   }
@@ -1137,7 +1191,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 }
 
 const server = createServer((req, res) => {
-  void handle(req, res).catch((error: unknown) => {
+  const billingHeader = req.headers['x-billing-id'];
+  const billingId = Array.isArray(billingHeader) ? billingHeader[0] : billingHeader;
+  void runWithBillingId(billingId, () => handle(req, res)).catch((error: unknown) => {
     if (!res.headersSent) {
       sendError(res, 500, 'INTERNAL_ERROR', error instanceof Error ? error.message : '服务内部错误');
     } else {

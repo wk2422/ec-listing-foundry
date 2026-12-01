@@ -17,6 +17,10 @@ export interface JobRecord {
   id: string;
   productName: string;
   provider: string;
+  /** 实际使用的图片模型，用于账单归档；旧记录可能没有。 */
+  model?: string;
+  /** 前端工作流账单号；文本模型用量通过它关联到本任务。 */
+  billingId?: string;
   status: 'running' | 'succeeded' | 'partial' | 'failed';
   createdAt: number;
   updatedAt?: number;

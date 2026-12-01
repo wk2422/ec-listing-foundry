@@ -29,7 +29,7 @@
   }
 })();
 </script>
-<link rel="stylesheet" href="/styles.css?v=22">
+<link rel="stylesheet" href="/styles.css?v=26">
 </head>
 <body>
 <div class="global-progress" id="globalProgress" aria-hidden="true">
@@ -45,6 +45,7 @@
     <span class="top-clock" id="topClock">—</span>
     <button class="topbar-btn topbar-btn-danger" data-action="restart" title="重启本地服务并刷新页面">重启系统</button>
     <button class="topbar-btn topbar-icon-btn" data-action="toggle-theme" title="切换主题" aria-label="切换主题"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+    <button class="topbar-btn" data-action="billing">账单</button>
     <button class="topbar-btn" data-action="history">历史记录</button>
     <button class="topbar-btn" data-action="settings">系统设置</button>
   </header>
@@ -110,6 +111,28 @@
       <div class="pm-foot">
         <span>提示词修改后即时生效，仅影响后续生成</span>
         <button class="btn btn-primary" data-action="close-prompt-modal">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ REGENERATE MODAL ═══ -->
+  <div class="prompt-modal-overlay" id="regenOverlay">
+    <div class="prompt-modal" role="dialog" aria-modal="true" aria-labelledby="regenTitle">
+      <div class="pm-h">
+        <span class="pm-ico">↻</span>
+        <span class="pm-title-wrap">
+          <span class="pm-t" id="regenTitle">重新生成</span>
+          <span class="pm-s" id="regenSub">修改提示词后再提交</span>
+        </span>
+        <button class="dw-close" data-action="close-regen" aria-label="关闭">✕</button>
+      </div>
+      <div class="pm-body" id="regenBody"></div>
+      <div class="pm-foot">
+        <span>可先调整提示词与参考图，确认后再提交生成</span>
+        <span class="action-group">
+          <button class="btn" data-action="close-regen">取消</button>
+          <button class="btn btn-primary" id="regenSubmit" data-action="submit-regen">确认并重新生成</button>
+        </span>
       </div>
     </div>
   </div>
@@ -197,13 +220,20 @@
   <!-- ═══ IMAGE LIGHTBOX ═══ -->
   <div class="image-lightbox" id="imageLightbox">
     <button class="lightbox-close" data-action="close-lightbox" aria-label="关闭">✕</button>
-    <img id="lightboxImage" alt="生成图片预览">
+    <div class="lightbox-inner">
+      <img id="lightboxImage" alt="生成图片预览">
+      <div class="lightbox-actions" id="lightboxActions" hidden>
+        <button class="btn btn-sm" data-action="preview-regenerate">重新生成</button>
+        <button class="btn btn-sm" data-action="preview-detail">详情</button>
+        <button class="btn btn-sm" data-action="preview-download">下载</button>
+      </div>
+    </div>
   </div>
 
   <!-- ═══ TOAST ═══ -->
   <div class="toast" id="toast"><span class="toast-ok">✓</span><span id="toastTxt"></span></div>
 
 </div>
-<script type="module" src="/app.js?v=22"></script>
+<script type="module" src="/app.js?v=29"></script>
 </body>
 </html>

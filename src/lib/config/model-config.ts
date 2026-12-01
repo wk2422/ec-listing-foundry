@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import type { ImageProvider } from '../ai/types.js';
 import { resolveImageProvider } from '../ai/router.js';
+import { withTextUsageMeter } from '../billing/usage.js';
 import { prisma } from '../db/persist.js';
 import type { LlmProvider } from '../llm/types.js';
 import { resolveLlmProvider } from '../llm/router.js';
@@ -484,7 +485,8 @@ export async function getRuntimeModelEnv(env: NodeJS.ProcessEnv = process.env): 
 }
 
 export async function resolveRuntimeLlmProvider(env: NodeJS.ProcessEnv = process.env): Promise<LlmProvider | null> {
-  return resolveLlmProvider(await getRuntimeModelEnv(env));
+  const provider = resolveLlmProvider(await getRuntimeModelEnv(env));
+  return provider ? withTextUsageMeter(provider) : null;
 }
 
 export async function resolveRuntimeImageProvider(env: NodeJS.ProcessEnv = process.env): Promise<ImageProvider> {

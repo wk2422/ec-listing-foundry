@@ -14,12 +14,20 @@ const promptOverlay = document.querySelector('#promptOverlay');
 const pmTitle = document.querySelector('#pmTitle');
 const pmSub = document.querySelector('#pmSub');
 const pmBody = document.querySelector('#pmBody');
+const regenOverlay = document.querySelector('#regenOverlay');
+const regenTitle = document.querySelector('#regenTitle');
+const regenSub = document.querySelector('#regenSub');
+const regenBody = document.querySelector('#regenBody');
+const regenSubmit = document.querySelector('#regenSubmit');
 const paletteOverlay = document.querySelector('#paletteOverlay');
 const paletteBody = document.querySelector('#paletteBody');
 const settingsOverlay = document.querySelector('#settingsOverlay');
 const settingsBody = document.querySelector('#settingsBody');
 const imageLightbox = document.querySelector('#imageLightbox');
 const lightboxImage = document.querySelector('#lightboxImage');
+const lightboxActions = document.querySelector('#lightboxActions');
+let lightboxContext = null;
+let regenTarget = null;
 const composeOverlay = document.querySelector('#composeOverlay');
 const composeTitle = document.querySelector('#composeTitle');
 const composeSub = document.querySelector('#composeSub');
@@ -135,6 +143,14 @@ function loadSettings() {
 
 let appSettings = loadSettings();
 let settingsOpenedAt = 0;
+
+/** 当前工作流的账单号；文本模型调用会按这个号归集到 job 账单。 */
+function createBillingId() {
+  const suffix = globalThis.crypto?.randomUUID?.()
+    ?? `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  return `bill_${suffix}`;
+}
+let billingId = createBillingId();
 
 function saveSettings() {
   try {
@@ -406,13 +422,6 @@ function renderModelSettings() {
       <button class="btn btn-sm" data-action="reload-model-settings">重试</button>`;
   }
   if (!config) return '<p class="settings-note">暂无模型配置。</p>';
-  const storage = config.storage === 'database'
-    ? '已保存到数据库'
-    : config.storage === 'local'
-      ? '数据库未连接 · 已保存到本地加密文件'
-      : config.databaseAvailable
-        ? '当前使用 .env 默认 · 保存后写入数据库'
-        : '当前使用 .env 默认';
   const missing = [];
   if (config.text.provider !== 'none' && !config.text.hasKey) missing.push('文本模型');
   if (!config.image.hasKey) missing.push('生图模型');
@@ -425,7 +434,6 @@ function renderModelSettings() {
       <span>文本模型来源：<b>${esc(modelSourceText(config.text))}</b></span>
       <span>生图模型来源：<b>${esc(modelSourceText(config.image))}</b></span>
     </div>
-    <div class="model-storage">${esc(storage)}${config.updatedAt ? ` · ${esc(formatShanghaiDateTime(config.updatedAt))}` : ''} · 读取顺序：数据库 → .env → 提示配置</div>
     <div class="model-block">
       <div class="model-block-head"><b>文本模型</b><span>信息补全、卖点、图内文案与营销文案</span></div>
       <div class="settings-grid">
@@ -613,7 +621,7 @@ function renderSettings() {
           </div>
         </div>
       </div>
-      <p class="settings-note">全量 = 所有参与提示词生成的图位都出图；部分 = 只出前 N 张。生产环境仍会放开全量。</p>
+      <p class="settings-note">全量 = 所有参与提示词生成的图位都出图；部分 = 只出前 N 张。</p>
     </section>
     <section class="settings-section">
       <h3>模型与密钥</h3>
@@ -648,16 +656,22 @@ function setThemeMode(mode) {
 function resetSettings() {
   appSettings = { ...DEFAULT_SETTINGS };
   saveSettings();
+  resetPromptSelectionAfterScopeChange();
   applyTheme();
   applyDefaultsIfPristine();
   renderSettings();
+  render();
   showToast('已恢复默认设置');
 }
 
 async function apiRaw(path, options = {}) {
   const response = await fetch(path, {
     ...options,
-    headers: options.body ? { 'content-type': 'application/json' } : undefined,
+    headers: {
+      ...(options.body ? { 'content-type': 'application/json' } : {}),
+      ...(options.headers ?? {}),
+      'x-billing-id': billingId,
+    },
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -1174,12 +1188,12 @@ function renderProductStep() {
     <p class="step-lede">品名、品类、平台和商品图；上传后 AI 会先看图写一段商品描述，你可以直接改。后面的卖点、视觉策略和提示词都以这段描述为依据。</p>
     <div class="two-col">
       <section class="panel">
-        <div class="section-head"><h2 class="section-title">基础信息</h2><span class="section-note">必填项以确认策略为准</span></div>
-        <div class="field"><label for="f-name">商品名称</label><input class="inp" id="f-name" data-field="name" value="${esc(state.product.name)}" placeholder="如：拾山茶事 · 陶瓷手冲滤杯"></div>
-        <div class="field"><label for="f-category">品类</label><select class="inp" id="f-category" data-field="categoryKey">
+        <div class="section-head"><h2 class="section-title">基础信息</h2><span class="section-note"><i class="req" aria-hidden="true">*</i> 为必填</span></div>
+        <div class="field"><label for="f-name"><span>商品名称<i class="req" aria-hidden="true">*</i></span></label><input class="inp" id="f-name" data-field="name" value="${esc(state.product.name)}" placeholder="如：拾山茶事 · 陶瓷手冲滤杯"></div>
+        <div class="field"><label for="f-category"><span>品类<i class="req" aria-hidden="true">*</i></span></label><select class="inp" id="f-category" data-field="categoryKey">
           ${(state.catalog?.categories ?? []).map((item) => `<option value="${esc(item.key)}" ${item.key === state.product.categoryKey ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
         </select><span class="field-hint">品类提供购买决策路径、卖点维度和合规红线。</span></div>
-        <div class="field"><label for="f-platform">目标平台</label><select class="inp" id="f-platform" data-field="platformKey">
+        <div class="field"><label for="f-platform"><span>目标平台<i class="req" aria-hidden="true">*</i></span></label><select class="inp" id="f-platform" data-field="platformKey">
           ${(state.catalog?.platforms ?? []).map((item) => `<option value="${esc(item.key)}" ${item.key === state.product.platformKey ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
         </select><span class="field-hint">平台只覆盖顺序、数量、比例与文案上限，不改变图位角色。</span></div>
         <div class="field">
@@ -1195,7 +1209,7 @@ function renderProductStep() {
         </label>
       </section>
       <section class="panel">
-        <div class="section-head"><h2 class="section-title">商品图</h2><span class="section-note">${state.images.length} / 8 · 每行 3 张</span></div>
+        <div class="section-head"><h2 class="section-title">商品图<i class="req" aria-hidden="true">*</i></h2><span class="section-note">${state.images.length} / 8 · 每行 3 张</span></div>
         ${state.images.length ? `<div class="thumbs">${state.images.map((image) => `
           <div class="thumb">
             <img src="${esc(image.previewUrl ?? image.url)}" alt="${esc(image.name)}">
@@ -1212,9 +1226,9 @@ function renderProductStep() {
           <div style="font-size:10.5px">JPG / PNG / WebP · 单张 ≤ 8MB</div>
         </label>
 
-        <div class="section-head" style="margin-top:24px"><h2 class="section-title">商品描述</h2><span class="section-head-right"><button class="btn btn-sm btn-ghost" data-action="load-demo">载入示例</button><button class="btn btn-sm btn-violet" data-action="describe-product" ${state.busy || !canEnterInfo() ? 'disabled' : ''}>${state.pendingAction === 'describe-product' ? '识图中…' : 'AI 识图生成'}</button></span></div>
+        <div class="section-head" style="margin-top:24px"><h2 class="section-title">商品描述<i class="req" aria-hidden="true">*</i></h2><span class="section-head-right"><button class="btn btn-sm btn-ghost" data-action="load-demo">载入示例</button><button class="btn btn-sm btn-violet" data-action="describe-product" ${state.busy || !canEnterInfo() ? 'disabled' : ''}>${state.pendingAction === 'describe-product' ? '识图中…' : 'AI 识图生成'}</button></span></div>
         <div class="field">
-          <label for="f-description">AI 先按图写，你可以直接改</label>
+          <label for="f-description"><span>可使用 AI 识图生成，先填充后修改</span></label>
           <textarea class="inp" id="f-description" data-brief-field="description" rows="7" placeholder="上传商品图后，点「AI 识图生成」；看不清的地方它会写不确定。">${esc(state.brief.description)}</textarea>
           <span class="field-hint">这段描述会作为卖点、视觉策略和提示词的依据；它不是事实表，不会被拆成字段，也不会生成缺口。</span>
         </div>
@@ -1241,14 +1255,14 @@ function renderSellingStep() {
   return `
     <p class="step-eyebrow">02 / 确认卖点</p>
     <h1 class="step-title">挑选并补充卖点</h1>
-    <p class="step-lede">卖点由 AI 根据商品描述、商品图和品类卖点维度生成。你可以改、删、排序，也可以手动补充；AI 不会编造描述里没有的参数、认证或价格。</p>
-    <div class="notice"><span>※</span><span>已选 <strong data-counter="selling">${selected.length}</strong> / 6 条，排序决定主图卖点位的重点。没有图片辅佐的候选只会作为表达方向扩展。</span></div>
+    <p class="step-lede">卖点由 AI 根据商品描述、商品图和品类卖点维度等信息自动生成。遇到好的想法可以手动补充。不满意可以重新生成。</p>
+    <div class="notice"><span>※</span><span>已选 <strong data-counter="selling">${selected.length}</strong> / 6 条，排序只作为 AI 生成的参考顺序。</span></div>
     ${state.sellingError ? `<div class="notice"><span>!</span><span>${esc(state.sellingError)}</span><button class="btn btn-sm" data-action="regenerate-selling" ${state.busy ? 'disabled' : ''}>重试</button></div>` : ''}
     ${state.strategyError ? `<div class="notice"><span>!</span><span>${esc(state.strategyError)}</span><button class="btn btn-sm" data-action="rule-draft" ${state.busy ? 'disabled' : ''}>生成规则草稿</button></div>` : ''}
     <div class="section-head">
-      <h2 class="section-title">卖点候选</h2>
+      <h2 class="section-title">卖点候选<i class="req" aria-hidden="true">*</i></h2>
       <span class="section-head-right">
-        <span class="section-note">${points.length} 条 · 可修改或删除</span>
+        <span class="section-note">至少选 1 条 · ${points.length} 条 · 可修改或删除</span>
         <button class="btn btn-sm" data-action="regenerate-selling" ${state.busy ? 'disabled' : ''}>↻ 重新生成</button>
       </span>
     </div>
@@ -1276,7 +1290,6 @@ function renderSellingStep() {
       <input class="inp" data-selling-draft value="${esc(state.sellingDraft)}" placeholder="有新的卖点想法？例如：双层杯身隔热，握持不烫手" aria-label="新增卖点">
       <button class="btn" data-action="add-selling">＋ 新增卖点</button>
     </div>
-    <p class="selling-add-hint">手动新增的卖点没有图片佐证，会作为表达方向使用；添加后可勾选、排序或删除。</p>
     <div class="step-actions">
       <button class="btn btn-ghost" data-action="to-product">← 返回商品信息</button>
       <div class="action-group">
@@ -1315,6 +1328,13 @@ function promptLimit(kind) {
   const mode = kind === 'main' ? appSettings.mainScope : appSettings.detailScope;
   if (mode === 'all') return Number.POSITIVE_INFINITY;
   return kind === 'main' ? appSettings.maxMain : appSettings.maxDetail;
+}
+
+/** 生图范围变化后，提示词勾选需要按新范围重新预选。 */
+function resetPromptSelectionAfterScopeChange() {
+  if (state.jobActive) return;
+  state.promptSelection = {};
+  state.generationScope = null;
 }
 
 /** 服务端 limits：全量用一个足够大的上限表示“不限张数”。 */
@@ -1479,10 +1499,26 @@ function promptRow(unit, kind) {
   </article>`;
 }
 
-const IMAGE_UNIT_COST_YUAN = 0.2;
+// 当前默认图片模型 gpt-image-2（65535.space）约 $0.038/张；人民币金额按当日汇率折算。
+const IMAGE_UNIT_COST_USD = 0.038;
+let usdCnyRate = 6.67;
 
 function estimatePlanCost(total) {
-  return { total, yuan: total * IMAGE_UNIT_COST_YUAN };
+  const unitCny = IMAGE_UNIT_COST_USD * usdCnyRate;
+  return { total, unitCny, cny: total * unitCny };
+}
+
+async function loadExchangeRate() {
+  try {
+    const data = await api('/api/exchange-rate');
+    const rate = Number(data?.rate);
+    if (Number.isFinite(rate) && rate > 0) {
+      usdCnyRate = rate;
+      if (state.planResult) render();
+    }
+  } catch {
+    // 汇率接口不可用时沿用默认值，不阻塞主流程
+  }
 }
 
 /** 04 页展示成图结果与单张操作。 */
@@ -1490,18 +1526,29 @@ function resultCell(unit, kind) {
   const generated = state.generated[unit.key];
   const composed = state.composed[unit.key];
   const title = `${kind === 'main' ? '主图' : '详情'} ${unit.order}`;
-  return `<div class="cell result-cell" data-open-drawer="${kind}" data-unit="${esc(unit.key)}">
-    <div class="cell-img">
-      ${generated
+  const isPackshot = unit.role === 'packshot';
+  const hasImage = Boolean(generated);
+  const previewAttrs = hasImage
+    ? ` data-preview-result="${kind}" data-unit="${esc(unit.key)}" role="button" tabindex="0" aria-label="预览${esc(unit.name)}"`
+    : '';
+  return `<div class="cell result-cell ${isPackshot ? 'is-packshot' : ''}">
+    <div class="cell-img"${previewAttrs}>
+      ${hasImage
         ? `<img class="gen" src="${esc(composed ?? generated)}" alt="${esc(unit.name)}">`
         : `<div class="ph"><span class="glyph">${glyph(unit.role)}</span>${esc(unit.name)}</div>`}
       <div class="badge ${kind === 'main' ? 'cat-main' : 'cat-det'}">${title}</div>
-      ${generated ? `<button class="dl-btn" data-action="download-image" data-key="${esc(unit.key)}" title="下载图片">↓</button>` : ''}
-      ${generated ? `<button class="regen-btn" data-action="regenerate-image" data-key="${esc(unit.key)}" title="单张重生">↻</button>` : ''}
-      ${generated && !textBakedInResult() ? `<button class="compose-btn" data-action="compose-image" data-key="${esc(unit.key)}" data-kind="${kind}" title="编辑文案层：文字/字体/表格/遮罩">T</button>` : ''}
+      ${hasImage && !isPackshot ? `<button class="detail-btn" data-action="open-detail" data-kind="${kind}" data-key="${esc(unit.key)}" title="查看详情" aria-label="查看详情">⋯</button>` : ''}
+      ${hasImage && !isPackshot && !textBakedInResult() ? `<button class="compose-btn" data-action="compose-image" data-key="${esc(unit.key)}" data-kind="${kind}" title="编辑文案层：文字/字体/表格/遮罩">T</button>` : ''}
       ${statusTagFor(unit.key)}
     </div>
-    <div class="cell-foot"><span class="nm">${esc(unit.name)}</span><span class="act" title="查看详情">⌥</span></div>
+    <div class="cell-foot">
+      <span class="nm">${esc(unit.name)}</span>
+      ${isPackshot && hasImage ? `<span class="cell-inline-actions">
+        <button type="button" data-action="regenerate-image" data-kind="${kind}" data-key="${esc(unit.key)}">重新生成</button>
+        <button type="button" data-action="open-detail" data-kind="${kind}" data-key="${esc(unit.key)}">详情</button>
+        <button type="button" data-action="download-image" data-key="${esc(unit.key)}">下载</button>
+      </span>` : ''}
+    </div>
   </div>`;
 }
 
@@ -1511,60 +1558,35 @@ function renderMarketing(marketing) {
   const flags = marketing.compliance?.flags ?? [];
   const bullets = Array.isArray(marketing.bullets) ? marketing.bullets : [];
   const keywords = Array.isArray(marketing.keywords) ? marketing.keywords : [];
-  return `<div class="bg mkt-card">
+  const line = (label, content, className = '') =>
+    `<p class="mkt-line${className ? ` ${className}` : ''}"><b>${label}：</b><span>${content}</span></p>`;
+  const bulletText = bullets.length ? bullets.map((item) => esc(item)).join('；') : '—';
+  const keywordText = keywords.length ? keywords.map((item) => esc(item)).join('、') : '—';
+  const flagText = flags.length ? flags.map((item) => esc(item)).join('；') : '未触发禁用词改写';
+  return `<div class="mkt-panel">
     <div class="bg-head mkt-head">
       <span class="bg-tag" style="background:var(--blue)">营销文案</span>
-      <span class="bg-meta">只读 · 按类别展示 · 与图内文字分离</span>
+      <span class="bg-meta">按类别整理 · 与图内文字分离</span>
       <span class="bg-actions">
         <button class="btn btn-sm" data-action="regenerate-marketing" ${busy ? 'disabled' : ''}>${regenerating ? '生成中…' : '↻ 重新生成'}</button>
         <button class="btn btn-sm" data-action="copy-marketing">复制文案包</button>
       </span>
     </div>
-    <div class="mkt-groups">
-      <section class="mkt-group mkt-group-wide">
-        <h4>商品标题</h4>
-        <p class="mkt-value">${esc(marketing.title || '—')}</p>
-      </section>
-      <section class="mkt-group mkt-group-wide">
-        <h4>短描述</h4>
-        <p class="mkt-value">${esc(marketing.shortDescription || '—')}</p>
-      </section>
-      <section class="mkt-group">
-        <h4>核心卖点</h4>
-        ${bullets.length
-          ? `<ul class="mkt-list">${bullets.map((item) => `<li>${esc(item)}</li>`).join('')}</ul>`
-          : '<p class="mkt-value">—</p>'}
-      </section>
-      <section class="mkt-group">
-        <h4>价格 / 促销</h4>
-        <p class="mkt-value">${marketing.promo ? esc(marketing.promo) : '未提供价格'}</p>
-      </section>
-      <section class="mkt-group mkt-group-wide">
-        <h4>详情引导</h4>
-        <p class="mkt-value">${esc(marketing.detailIntro || '—')}</p>
-      </section>
-      <section class="mkt-group mkt-group-wide">
-        <h4>关键词</h4>
-        ${keywords.length
-          ? `<div class="mkt-chips">${keywords.map((item) => `<span class="mkt-chip">${esc(item)}</span>`).join('')}</div>`
-          : '<p class="mkt-value">—</p>'}
-      </section>
-      <section class="mkt-group">
-        <h4>语气</h4>
-        <p class="mkt-value">${esc(marketing.tone || '—')}</p>
-      </section>
-      <section class="mkt-group">
-        <h4>合规改写</h4>
-        ${flags.length
-          ? `<p class="mkt-value mkt-warn">${flags.map((item) => esc(item)).join('；')}</p>`
-          : '<p class="mkt-value">未触发禁用词改写</p>'}
-      </section>
+    <div class="mkt-lines">
+      ${line('商品标题', esc(marketing.title || '—'))}
+      ${line('介绍', esc(marketing.shortDescription || '—'))}
+      ${line('核心卖点', bulletText)}
+      ${line('价格 / 促销', marketing.promo ? esc(marketing.promo) : '未提供价格')}
+      ${line('详情引导', esc(marketing.detailIntro || '—'))}
+      ${line('关键词', keywordText)}
+      ${line('语气', esc(marketing.tone || '—'))}
+      ${line('合规改写', flagText, flags.length ? 'is-warn' : '')}
     </div>
   </div>`;
 }
 
 function strategyField(label, field, value, multiline = false, hint = '', autoGrow = false) {
-  return `<div class="field"><label>${esc(label)}</label>${
+  return `<div class="field"><label><span>${esc(label)}<i class="req" aria-hidden="true">*</i></span></label>${
     multiline
       ? `<textarea class="inp" data-strategy-field="${esc(field)}" rows="${multiline === true ? 3 : multiline}"${autoGrow ? ' data-autogrow' : ''}>${esc(value)}</textarea>`
       : `<input class="inp" data-strategy-field="${esc(field)}" value="${esc(value)}">`
@@ -1630,7 +1652,7 @@ function strategyTagField(label, field, values, hint = '') {
   const suggestions = [...new Set([...(STRATEGY_TAG_SUGGESTIONS[field] ?? []), ...current])];
   const placeholder = STRATEGY_TAG_PLACEHOLDER[field] ?? '输入后回车添加';
   return `<div class="field strategy-tag-field" data-tag-field="${esc(field)}">
-    <label>${esc(label)}</label>
+    <label><span>${esc(label)}<i class="req" aria-hidden="true">*</i></span></label>
     <div class="tag-select" data-tag-editor>
       <div class="tag-select-control" data-tag-control>
         <div class="tag-chips" data-tag-chips>${tagChipsHtml(current)}</div>
@@ -1756,7 +1778,7 @@ function toggleStrategyTag(editor, value) {
 
 function themePaletteField(palette) {
   return `<div class="field">
-    <label>主题配色 <span class="field-inline-note">点击可修改</span></label>
+    <label><span>主题配色<i class="req" aria-hidden="true">*</i></span><span class="field-inline-note">点击可修改</span></label>
     <button type="button" class="theme-palette" data-action="edit-palette" title="编辑主题配色">
       <span class="palette-preview">${paletteChips(palette)}</span>
       <span class="palette-edit">编辑</span>
@@ -1854,7 +1876,7 @@ function renderStrategyEditor(result) {
       <div class="bg-head">
         <span class="bg-tag">${strategy.source === 'rule' ? '规则草稿' : 'AI 生成'}</span>
         <span class="bg-name">${esc(strategy.theme)}</span>
-        <span class="bg-meta">主图 ${plan.main.screenCount} 个 · 详情 ${plan.detail.screenCount} 屏 · 所有图位共享同一套背景、光线与主题配色</span>
+        <span class="bg-meta">主图 ${plan.main.screenCount} 个 · 详情 ${plan.detail.screenCount} 屏 · 所有图位共享同一套背景、光线与主题配色 · <i class="req" aria-hidden="true">*</i> 为必填</span>
       </div>
       <div class="strategy-summary">
         ${strategyField('视觉主题', 'theme', strategy.theme)}
@@ -1862,7 +1884,7 @@ function renderStrategyEditor(result) {
         <div class="strategy-grid strategy-grid-3">
           ${strategyField('氛围词', 'mood', strategy.mood.join('、'), false, '2–4 个，用顿号分隔')}
           <div class="field">
-            <label>背景色</label>
+            <label><span>背景色<i class="req" aria-hidden="true">*</i></span></label>
             <div class="color-input-row">
               <input class="inp" data-strategy-field="backgroundHex" value="${esc(strategy.background.hex)}">
               <span class="color-swatch" data-color-preview="background" style="background:${safeHex(strategy.background.hex)}" title="${esc(strategy.background.hex)}"></span>
@@ -1939,6 +1961,19 @@ function renderUnitPlanStep(result) {
   const participatingAll = allUnits.filter((unit) => isUnitParticipating(unit.key)).length;
   const participatingKind = units.filter((unit) => isUnitParticipating(unit.key)).length;
   const kindLabel = kind === 'main' ? '主图' : '详情';
+  const scopeText = (limit, unit) => (Number.isFinite(limit) ? `前 ${limit} ${unit}` : '全量');
+  const scopeKeys = new Set();
+  for (const scopeKind of ['main', 'detail']) {
+    const scopeUnits = scopeKind === 'main' ? plan.main.order : plan.detail.order;
+    const limit = promptLimit(scopeKind);
+    let count = 0;
+    for (const unit of scopeUnits) {
+      if (!isUnitParticipating(unit.key)) continue;
+      if (count >= limit) break;
+      scopeKeys.add(unit.key);
+      count += 1;
+    }
+  }
   return `
     <p class="step-eyebrow">04 / 图位确认</p>
     <h1 class="step-title">确认图位</h1>
@@ -1950,14 +1985,14 @@ function renderUnitPlanStep(result) {
         <button class="btn btn-sm btn-primary" data-action="to-prompts" ${state.busy || !participatingAll ? 'disabled' : ''}>下一步：生成提示词 →</button>
       </div>
     </div>
-    <div class="notice"><span>i</span><span>当前 ${participatingAll} / ${allUnits.length} 个图位参与提示词生成；未参与的图位不会出现在下一页，也不会生成图内文案层。图位数与卖点数不匹配时允许复用卖点。</span></div>
+    <div class="notice"><span class="${participatingAll ? '' : 'req'}" aria-hidden="true">${participatingAll ? 'i' : '*'}</span><span>${participatingAll ? '' : '至少保留 1 个图位参与提示词生成。'}当前 ${participatingAll} / ${allUnits.length} 个图位参与提示词生成，其中本轮生图范围内 ${scopeKeys.size} 个；未参与的图位不会出现在下一页，也不会生成图内文案层。系统生图范围：主图${scopeText(promptLimit('main'), '张')}、详情${scopeText(promptLimit('detail'), '屏')}，下一步会按此范围预选。</span></div>
     <div class="text-mode-card ${state.textInImage ? 'is-on' : ''}">
       <label class="text-mode-label">
         <span class="switch"><input type="checkbox" data-field="textInImage" ${state.textInImage ? 'checked' : ''}><span class="switch-slider"></span></span>
         <span class="text-mode-text">
           <b>文案是否参与生图流程</b>
           <span>${state.textInImage
-            ? '已开启：提示词会写入中文文案、价格与合规话术，由模型直接生成带字图片；结果页不提供编辑文案层。'
+            ? '已开启：提示词会一并带上中文文案、价格与合规话术，由模型直接生成带字图片；本轮以最终成图为交付结果，文案层调整需在生成前完成。'
             : '已关闭：只出摄影底图，文字 / 表格 / 标签由确定性渲染层合成。'}</span>
         </span>
         <span class="text-mode-state">${state.textInImage ? '文案入图 · 开启' : '仅底图 · 关闭'}</span>
@@ -2015,6 +2050,7 @@ function renderUnitPlanStep(result) {
               </div>
               <span class="unit-plan-kind ${kind === 'main' ? 'is-main' : 'is-detail'}">${kindLabel}</span>
               <span class="unit-participation-tag ${participating ? 'is-on' : 'is-off'}" title="${participating ? '默认参与提示词生成；需要排除时点「批量管理」' : '当前不参与提示词生成；点「批量管理」可改'}">${participating ? '参与提示词' : '不参与提示词'}</span>
+              ${participating && !scopeKeys.has(unit.key) ? '<span class="unit-scope-tag is-out" title="超出系统生图范围，下一步默认不勾选">范围外</span>' : ''}
               ${state.unitBatchMode ? `<label class="unit-participate" title="勾选表示参与提示词生成">
                 <input type="checkbox" data-unit-participate="${esc(unit.key)}" ${participating ? 'checked' : ''}>
                 <span>参与生成</span>
@@ -2076,16 +2112,16 @@ function renderPromptList(result) {
     <h1 class="step-title">确认每个图位的提示词</h1>
     <p class="step-lede">AI 按已确认的图位，为参与生成的每个图位写了画面内容；程序再把内容套进固定格式。${baked ? '本轮文案参与生图，提示词里已经写入中文文案、价格与合规话术。' : '这里看的是底图要画什么、用什么提示词，还不是最终成图。'}</p>
     ${state.compiledStale ? `<div class="notice"><span>!</span><span>视觉风格、图位参与范围或文案模式已修改，当前提示词可能已过期；请点右上角「重新生成提示词」。</span></div>` : ''}
-    ${baked ? '<div class="notice"><span>i</span><span>文案已参与生图：结果页不再提供编辑文案层；白底图仍保持无字抠图。</span></div>' : ''}
+    ${baked ? '<div class="notice"><span>i</span><span>文案已参与生图：本轮以最终成图为准，白底图仍保持无字抠图。</span></div>' : ''}
     ${result.strategy?.source === 'rule' || state.ruleDraft ? `<div class="notice"><span>!</span><span>当前是规则草稿（AI 未参与），只用于临时占位；建议返回视觉风格页重新生成。</span></div>` : ''}
     <div class="plan-strip">
       <div class="strip-cell"><span class="strip-value">${mainCount}</span><span class="strip-label">主图提示词</span></div>
       <div class="strip-cell"><span class="strip-value">${detailCount}</span><span class="strip-label">详情提示词</span></div>
-      <div class="strip-cell" title="按已选 ${cost.total} 张、约 ¥${IMAGE_UNIT_COST_YUAN.toFixed(2)}/张估算"><span class="strip-value">≈${cost.yuan.toFixed(2)} 元</span><span class="strip-label">预计花费</span></div>
+      <div class="strip-cell" title="按已选 ${cost.total} 张、约 ¥${cost.unitCny.toFixed(2)}/张估算；实际以账单为准"><span class="strip-value">≈¥${cost.cny.toFixed(2)}</span><span class="strip-label">预计花费</span></div>
       <div class="strip-cell"><span class="strip-value strip-text">${esc(getPlatform()?.name ?? '—')}</span><span class="strip-label">适用平台</span></div>
     </div>
     ${result.issues?.length ? `<div class="notice"><span>!</span><span>计划校验提示：${result.issues.map(esc).join('；')}</span></div>` : ''}
-    <div class="notice"><span>i</span><span>${limitText}。当前已选主图 ${selectedMain} 张、详情 ${selectedDetail} 张；未勾选的提示词不参与本轮生成。参与提示词生成的图位共 ${participating} 个。</span></div>
+    <div class="notice"><span class="req" aria-hidden="true">*</span><span>至少勾选 1 张提示词参与本轮生成。${limitText}。当前已选主图 ${selectedMain} 张、详情 ${selectedDetail} 张；未勾选的提示词不参与本轮生成。参与提示词生成的图位共 ${participating} 个。</span></div>
     <div class="tab-switch">
       <button class="tab-btn ${kind === 'main' ? 'on' : ''}" data-action="tab-main">主图 · ${selectedMain}/${mainCount}</button>
       <button class="tab-btn ${kind === 'detail' ? 'on' : ''}" data-action="tab-detail">详情 · ${selectedDetail}/${detailCount}</button>
@@ -2126,7 +2162,7 @@ function renderResultsStep() {
   return `
     <p class="step-eyebrow">06 / 生成结果</p>
     <h1 class="step-title">生成结果</h1>
-    <p class="step-lede">${baked ? '本轮文案已直接写入图片，结果页不再提供编辑文案层。' : '底图与文案层分开，可用卡片右上角的 T 继续调整文案层。'}营销文案按类别完整展示，不满意可单独重新生成。</p>
+    <p class="step-lede">${baked ? '本轮文案已随提示词进入画面，以最终成图为准。' : '底图与文案层分开，常规卡片右上角的 T 可继续调整文案层。'}营销文案按类别完整展示，不满意可单独重新生成。</p>
     <div class="quick-bar">
       <div class="quick-bar-text">
         <b>这一套已完成</b>
@@ -2138,7 +2174,7 @@ function renderResultsStep() {
         <button class="btn btn-sm btn-success" data-action="export-suite" ${exportable ? '' : 'disabled'}>导出整套</button>
       </span>
     </div>
-    <div class="notice"><span>i</span><span>已生成 ${generatedCount} 张。点卡片右上角 <strong>↻</strong> 重生、<strong>↓</strong> 下载${baked ? '；文案已入图，卡片不再提供文案层编辑。' : '、<strong>T</strong> 编辑文案层（文字/字体/表格/遮罩）。'}</span></div>
+    <div class="notice"><span>i</span><span>已生成 ${generatedCount} 张。点图片查看大图，在预览中可重新生成、查看详情或下载；白底图也可直接在卡片下方操作${baked ? '。文案已入图，本轮以最终成图为准。' : '。常规卡片右上角 T 可编辑文案层（文字/字体/表格/遮罩）。'}</span></div>
     ${result.compiled ? renderMarketing(result.compiled.marketing) : ''}
     <div class="tab-switch">
       <button class="tab-btn ${state.tab === 'main' ? 'on' : ''}" data-action="tab-main">主图 · ${participatingCount('main')} 位</button>
@@ -2641,6 +2677,7 @@ function moveCandidate(id, direction) {
 }
 
 function resetAll() {
+  billingId = createBillingId();
   state.images.forEach((image) => {
     if (image.objectUrl) URL.revokeObjectURL(image.url);
   });
@@ -2788,6 +2825,82 @@ function closePromptModal() {
   promptOverlay.classList.remove('show');
 }
 
+function renderRegenerateModal(unit, kind) {
+  const { prompt } = findCompiled(unit.key);
+  const images = state.images.slice(0, 3);
+  const references = images
+    .map(
+      (image, index) => `<label class="regen-ref">
+        <input type="checkbox" data-regen-ref="${index}" checked>
+        <img src="${esc(image.previewUrl ?? image.url)}" alt="${esc(image.name)}">
+        <span>${esc(image.name)}</span>
+      </label>`,
+    )
+    .join('');
+  return `
+    <div class="pm-mode ${images.length ? 'image' : 'text'}">
+      <div><b>${images.length ? '图生图' : '文生图'}</b><span>${images.length ? '可勾选下方参考图，最多使用 3 张' : '本次没有参考图，将按提示词生成'}</span></div>
+      <span class="pm-ratio">${esc(unit.ratio)}</span>
+    </div>
+    ${images.length ? `<div class="regen-refs">${references}</div>` : '<p class="context-empty">暂无商品图参考</p>'}
+    <div class="sec-t">生图提示词 <span class="tag tag-prompt">可编辑</span></div>
+    <textarea class="inp prompt-edit" data-regen-field="prompt" rows="10" aria-label="生图提示词">${esc(prompt?.prompt ?? '')}</textarea>
+    <div class="sec-t">负向提示词</div>
+    <textarea class="inp prompt-edit" data-regen-field="negativePrompt" rows="3" aria-label="负向提示词">${esc(prompt?.negativePrompt ?? '')}</textarea>
+    <p class="settings-note">修改只影响这次重新生成，不会改动已保存的方案。</p>`;
+}
+
+function openRegenerateModal(kind, key) {
+  const unit = findUnit(kind, key);
+  const { prompt } = findCompiled(key);
+  if (!unit || !prompt) {
+    showToast('缺少图位提示词，请先生成提示词', true);
+    return;
+  }
+  if (!state.activeJobId) {
+    showToast('请先生成本套图片，再单张重新生成', true);
+    return;
+  }
+  regenTarget = { kind, key };
+  regenTitle.textContent = `重新生成 · ${kind === 'main' ? '主图' : '详情'} ${unit.order}`;
+  regenSub.textContent = `${unit.name} · ${unit.ratio} · 修改后确认提交`;
+  regenBody.innerHTML = renderRegenerateModal(unit, kind);
+  regenSubmit.disabled = false;
+  regenSubmit.textContent = '确认并重新生成';
+  regenOverlay.classList.add('show');
+}
+
+function closeRegenerateModal() {
+  regenOverlay.classList.remove('show');
+  regenTarget = null;
+}
+
+async function submitRegenerate() {
+  if (!regenTarget) return;
+  const prompt = regenBody.querySelector('[data-regen-field="prompt"]')?.value?.trim() ?? '';
+  const negativePrompt = regenBody.querySelector('[data-regen-field="negativePrompt"]')?.value ?? '';
+  if (!prompt) {
+    showToast('生图提示词不能为空', true);
+    return;
+  }
+  const referenceImages = [...regenBody.querySelectorAll('[data-regen-ref]')]
+    .filter((input) => input.checked)
+    .map((input) => state.images[Number(input.dataset.regenRef)])
+    .filter(Boolean)
+    .slice(0, 3)
+    .map((image) => image.previewUrl ?? image.url);
+  const target = regenTarget;
+  regenSubmit.disabled = true;
+  regenSubmit.textContent = '生成中…';
+  try {
+    const ok = await regenerateImage(target.key, { prompt, negativePrompt, referenceImages });
+    if (ok) closeRegenerateModal();
+  } finally {
+    regenSubmit.disabled = false;
+    regenSubmit.textContent = '确认并重新生成';
+  }
+}
+
 function jobStatusLabel(status) {
   if (status === 'succeeded') return '完成';
   if (status === 'partial') return '部分完成';
@@ -2861,15 +2974,25 @@ function renderHistoryList() {
     .join('');
 }
 
-function openImagePreview(src) {
+function openImagePreview(src, context = null) {
   if (!src) return;
+  lightboxContext = context;
   lightboxImage.src = src;
+  lightboxActions.hidden = !context;
   imageLightbox.classList.add('show');
+}
+
+function openResultPreview(kind, key) {
+  const src = state.composed[key] ?? state.generated[key];
+  if (!src) return;
+  openImagePreview(src, { kind, key });
 }
 
 function closeImagePreview() {
   imageLightbox.classList.remove('show');
   lightboxImage.removeAttribute('src');
+  lightboxContext = null;
+  lightboxActions.hidden = true;
 }
 
 function openHistoryDetail(id) {
@@ -3246,7 +3369,7 @@ function selectComposeBlock(id) {
 
 function openComposeEditor(kind, key) {
   if (textBakedInResult()) {
-    showToast('文案已参与生图，不能编辑文案层；如需编辑请返回图位确认关闭文案入图', true);
+    showToast('文案已参与生图，本轮以最终成图为准；如需调整文案层，请返回图位确认关闭文案入图', true);
     return;
   }
   const unit = findUnit(kind, key);
@@ -3414,10 +3537,10 @@ async function saveComposition() {
   }
 }
 
-async function regenerateImage(unitKey) {
+async function regenerateImage(unitKey, overrides = {}) {
   if (!state.activeJobId) {
-    showToast('请先生成本套图片', true);
-    return;
+    showToast('请先生成本套图片，再单张重新生成', true);
+    return false;
   }
   state.busy = true;
   state.progressText = '正在重新生成这张图…';
@@ -3428,16 +3551,20 @@ async function regenerateImage(unitKey) {
       method: 'POST',
       body: JSON.stringify({
         unitKey,
-        ...(compiled.prompt ? { prompt: compiled.prompt.prompt } : {}),
-        referenceImages: state.images.slice(0, 3).map((image) => image.previewUrl ?? image.url),
+        prompt: overrides.prompt ?? compiled.prompt?.prompt,
+        negativePrompt: overrides.negativePrompt ?? compiled.prompt?.negativePrompt,
+        referenceImages: overrides.referenceImages
+          ?? state.images.slice(0, 3).map((image) => image.previewUrl ?? image.url),
       }),
     });
     state.generated[unitKey] = response.image;
     state.jobItems[unitKey] = 'done';
     render();
     showToast('已重新生成这张图');
+    return true;
   } catch (error) {
     showToast(error.message || '单张重生失败', true);
+    return false;
   } finally {
     state.busy = false;
     state.progressText = '';
@@ -3820,7 +3947,9 @@ document.addEventListener('change', async (event) => {
     appSettings.mainScope = 'limit';
     target.value = String(appSettings.maxMain);
     saveSettings();
+    resetPromptSelectionAfterScopeChange();
     renderSettings();
+    render();
     return;
   }
   if (target.dataset.settingMaxDetail !== undefined) {
@@ -3828,7 +3957,9 @@ document.addEventListener('change', async (event) => {
     appSettings.detailScope = 'limit';
     target.value = String(appSettings.maxDetail);
     saveSettings();
+    resetPromptSelectionAfterScopeChange();
     renderSettings();
+    render();
     return;
   }
   if (target.dataset.modelTextProvider !== undefined) {
@@ -3927,9 +4058,15 @@ document.addEventListener('click', async (event) => {
     return;
   }
 
-  const regenTarget = el.closest('[data-action="regenerate-image"]');
-  if (regenTarget) {
-    await regenerateImage(regenTarget.dataset.key);
+  const detailTarget = el.closest('[data-action="open-detail"]');
+  if (detailTarget) {
+    openDrawer(detailTarget.dataset.kind || 'main', detailTarget.dataset.key);
+    return;
+  }
+
+  const regenButton = el.closest('[data-action="regenerate-image"]');
+  if (regenButton) {
+    openRegenerateModal(regenButton.dataset.kind || 'main', regenButton.dataset.key);
     return;
   }
 
@@ -3940,6 +4077,12 @@ document.addEventListener('click', async (event) => {
   }
 
   if (el.closest('[data-prompt-select]')) return;
+
+  const previewTarget = el.closest('[data-preview-result]');
+  if (previewTarget) {
+    openResultPreview(previewTarget.dataset.previewResult, previewTarget.dataset.unit);
+    return;
+  }
 
   const historyImage = el.closest('[data-history-image]');
   if (historyImage) {
@@ -3962,12 +4105,6 @@ document.addEventListener('click', async (event) => {
   const promptMove = el.closest('[data-action="move-prompt-up"], [data-action="move-prompt-down"]');
   if (promptTarget && !promptMove) {
     openPromptModal(promptTarget.dataset.openPrompt, promptTarget.dataset.unit);
-    return;
-  }
-
-  const openTarget = el.closest('[data-open-drawer]');
-  if (openTarget) {
-    openDrawer(openTarget.dataset.openDrawer, openTarget.dataset.unit);
     return;
   }
 
@@ -4001,12 +4138,16 @@ document.addEventListener('click', async (event) => {
   if (action === 'set-main-scope') {
     appSettings.mainScope = target.dataset.scope === 'all' ? 'all' : 'limit';
     saveSettings();
+    resetPromptSelectionAfterScopeChange();
     renderSettings();
+    render();
   }
   if (action === 'set-detail-scope') {
     appSettings.detailScope = target.dataset.scope === 'all' ? 'all' : 'limit';
     saveSettings();
+    resetPromptSelectionAfterScopeChange();
     renderSettings();
+    render();
   }
   if (action === 'reset-settings') resetSettings();
   if (action === 'save-model-settings') await saveModelSettingsFromForm();
@@ -4060,6 +4201,9 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'copy-marketing') await copyMarketing();
   if (action === 'regenerate-marketing') await regenerateMarketing();
+  if (action === 'billing') {
+    window.location.href = '/billing.html';
+  }
   if (action === 'history') {
     closeConfirm();
     await openHistoryDrawer();
@@ -4074,6 +4218,21 @@ document.addEventListener('click', async (event) => {
   }
   if (action === 'clear-history') await clearHistory();
   if (action === 'close-lightbox') closeImagePreview();
+  if (action === 'preview-regenerate') {
+    const previewContext = lightboxContext;
+    closeImagePreview();
+    if (previewContext) openRegenerateModal(previewContext.kind, previewContext.key);
+  }
+  if (action === 'preview-detail') {
+    const previewContext = lightboxContext;
+    closeImagePreview();
+    if (previewContext) openDrawer(previewContext.kind, previewContext.key);
+  }
+  if (action === 'preview-download') {
+    if (lightboxContext) downloadImage(lightboxContext.key);
+  }
+  if (action === 'close-regen') closeRegenerateModal();
+  if (action === 'submit-regen') await submitRegenerate();
   if (action === 'generate-images') await generateImages();
   if (action === 'generate-and-view') await generateAndView();
   if (action === 'export-suite') await exportSuite();
@@ -4175,6 +4334,9 @@ overlay.addEventListener('click', closeDrawer);
 promptOverlay.addEventListener('click', (event) => {
   if (event.target === promptOverlay) closePromptModal();
 });
+regenOverlay.addEventListener('click', (event) => {
+  if (event.target === regenOverlay) closeRegenerateModal();
+});
 paletteOverlay.addEventListener('click', (event) => {
   if (event.target === paletteOverlay) closePaletteModal();
 });
@@ -4224,6 +4386,7 @@ document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     closeDrawer();
     closePromptModal();
+    closeRegenerateModal();
     closePaletteModal();
     closeSettings();
     closeComposeEditor();
@@ -4235,6 +4398,11 @@ document.addEventListener('keydown', (event) => {
     if (row) {
       event.preventDefault();
       openPromptModal(row.dataset.openPrompt, row.dataset.unit);
+    }
+    const preview = event.target.closest('[data-preview-result]');
+    if (preview) {
+      event.preventDefault();
+      openResultPreview(preview.dataset.previewResult, preview.dataset.unit);
     }
   }
 });
@@ -4249,6 +4417,7 @@ async function boot() {
     setInterval(updateTopClock, 1000);
     setInterval(applyTheme, 60_000);
     render();
+    void loadExchangeRate();
 
     const params = new URLSearchParams(window.location.search);
     if (params.get('demo') === '1') {

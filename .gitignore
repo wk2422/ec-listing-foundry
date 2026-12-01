@@ -162,5 +162,6 @@ __pycache__/
 tmp/
 data/uploads/
 data/jobs/
+data/billing/
 data/config/
 .DS_Store

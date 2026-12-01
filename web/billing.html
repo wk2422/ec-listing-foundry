@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>生成账单 · 套图工坊 ListingFoundry</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23f97316'/%3E%3Ctext x='16' y='23' font-family='PingFang SC,Microsoft YaHei,sans-serif' font-size='17' font-weight='700' fill='white' text-anchor='middle'%3E账%3C/text%3E%3C/svg%3E">
+<script>
+(function () {
+  try {
+    var saved = JSON.parse(
+      localStorage.getItem('listingfoundry-settings-v1')
+      || localStorage.getItem('suitecraft-settings-v1')
+      || localStorage.getItem('tuxu-settings-v1')
+      || localStorage.getItem('ecom-suite-settings-v1')
+      || '{}'
+    );
+    var mode = saved.theme || 'auto';
+    var hour = Number(new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Shanghai', hour: '2-digit', hourCycle: 'h23',
+    }).format(new Date()));
+    var dark = mode === 'dark' || (mode === 'auto' && (hour < 7 || hour >= 19));
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.documentElement.dataset.themePreference = mode;
+  } catch (error) {
+    document.documentElement.dataset.theme = 'light';
+    document.documentElement.dataset.themePreference = 'auto';
+  }
+})();
+</script>
+<link rel="stylesheet" href="/styles.css?v=26">
+<style>
+body.billing-page{background:var(--bg);min-height:100vh}
+.billing-page .topbar{position:sticky;top:0;z-index:20}
+.billing-page .topbar .logo{text-decoration:none;color:inherit}
+.billing-page .topbar-link{display:inline-flex;align-items:center;text-decoration:none}
+.billing-wrap{max-width:1120px;margin:0 auto;padding:26px 22px 80px}
+.billing-hero{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;flex-wrap:wrap}
+.billing-hero h1{margin:0 0 6px;font-size:22px;letter-spacing:-.01em}
+.billing-hero p{margin:0;max-width:760px;color:var(--tx2);font-size:12.5px;line-height:1.7}
+.billing-unit{margin-top:7px!important;font-size:10.5px!important;color:var(--tx3)!important}
+.billing-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:22px 0}
+.billing-stat{padding:15px 16px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:var(--shadow)}
+.billing-stat span{display:block;font-size:10.5px;color:var(--tx3);letter-spacing:.04em;margin-bottom:6px}
+.billing-stat b{font-size:23px;line-height:1.1;font-variant-numeric:tabular-nums}
+.billing-stat.total{border-color:#fed7aa;background:var(--brand-soft)}
+.billing-stat.total b{color:var(--brand)}
+.billing-list{display:flex;flex-direction:column;gap:10px}
+.bill-card{border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}
+.bill-card summary{display:grid;grid-template-columns:104px minmax(0,1fr) 82px 150px 22px;gap:14px;align-items:center;
+  padding:14px 16px;cursor:pointer;list-style:none;transition:background .15s}
+.bill-card summary:hover{background:var(--bg)}
+.bill-card summary::-webkit-details-marker{display:none}
+.bill-time{font-size:11px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.bill-product{min-width:0;display:flex;flex-direction:column;gap:2px}
+.bill-product b{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bill-product span{font-size:10.5px;color:var(--tx3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bill-status{justify-self:start;font-size:10px;font-weight:700;padding:3px 8px;border-radius:999px;white-space:nowrap}
+.bill-status.is-succeeded{background:#ecfdf5;color:#047857}
+.bill-status.is-partial{background:#fffbeb;color:#b45309}
+.bill-status.is-failed{background:#fef2f2;color:#b91c1c}
+.bill-status.is-running{background:#eff6ff;color:#2563eb}
+.bill-cost{text-align:right;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.bill-cost small{display:block;font-size:10px;font-weight:500;color:var(--tx3);margin-top:1px;white-space:nowrap}
+.bill-chevron{color:var(--tx3);font-size:11px;transition:transform .15s}
+.bill-card[open] .bill-chevron{transform:rotate(90deg)}
+.bill-body{padding:0 16px 16px;border-top:1px solid var(--line2)}
+.bill-section{margin-top:14px}
+.bill-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:7px}
+.bill-section-head h4{margin:0;font-size:11.5px;font-weight:700;color:var(--tx2)}
+.bill-section-head span{font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
+.bill-table{width:100%;border-collapse:collapse;font-size:11px}
+.bill-table th{padding:6px 8px;text-align:left;font-size:9.5px;font-weight:600;color:var(--tx3);
+  border-bottom:1px solid var(--line2);white-space:nowrap}
+.bill-table td{padding:7px 8px;border-bottom:1px solid var(--line2);color:var(--tx2);vertical-align:top}
+.bill-table tr:last-child td{border-bottom:none}
+.bill-table td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.bill-table td.model b{display:block;font-size:11px;color:var(--tx);font-weight:600}
+.bill-table td.model span{display:block;font-size:9.5px;color:var(--tx3);margin-top:1px}
+.bill-empty{margin:0;padding:10px 0;font-size:11px;color:var(--tx3);line-height:1.6}
+.bill-warn{color:#b45309}
+.bill-note{margin:18px 0 0;padding-top:12px;border-top:1px solid var(--line2);font-size:10.5px;color:var(--tx3);line-height:1.8}
+.bill-note b{color:var(--tx2)}
+.billing-loading{padding:40px;text-align:center;color:var(--tx3);font-size:12px}
+.billing-error{padding:18px;border:1px solid #fecaca;border-radius:10px;background:var(--danger-soft);color:var(--danger-dark);font-size:12px}
+@media (max-width:760px){
+  .billing-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bill-card summary{grid-template-columns:1fr 22px;gap:6px}
+  .bill-time,.bill-status,.bill-cost{grid-column:1;justify-self:start;text-align:left}
+  .bill-chevron{grid-column:2;grid-row:1}
+  .bill-card summary{gap:4px 8px}
+}
+html[data-theme="dark"] .billing-stat.total{background:var(--brand-soft);border-color:#4a2a12}
+html[data-theme="dark"] .bill-status.is-succeeded{background:#10251f;color:#34d399}
+html[data-theme="dark"] .bill-status.is-partial{background:#2a2212;color:#fbbf24}
+html[data-theme="dark"] .bill-status.is-failed{background:#2a1518;color:#f87171}
+html[data-theme="dark"] .bill-status.is-running{background:#142238;color:#60a5fa}
+</style>
+</head>
+<body class="billing-page">
+<header class="topbar">
+  <a class="logo" href="/"><div class="logo-mark">套</div>套图工坊</a>
+  <span class="bg-tag" style="background:var(--blue)">账单</span>
+  <span class="sp"></span>
+  <a class="topbar-btn topbar-link" href="/">← 返回工作台</a>
+</header>
+<main class="billing-wrap">
+  <div class="billing-hero">
+    <div>
+      <h1>生成账单</h1>
+      <p>按 job 汇总文本模型与图片模型费用。文本按官方公开计费标准统计；图片在 65535.space 按价目表原价，其他渠道按保守价格计费。</p>
+      <p class="billing-unit" id="billingUnit">金额单位：人民币</p>
+    </div>
+    <button class="btn btn-sm" id="refreshBilling">↻ 刷新账单</button>
+  </div>
+  <div id="billingSummary" class="billing-summary"></div>
+  <div id="billingList" class="billing-list">
+    <div class="billing-loading">正在读取账单…</div>
+  </div>
+  <p class="bill-note" id="billingNote"></p>
+</main>
+<script type="module" src="/billing.js?v=5"></script>
+</body>
+</html>
