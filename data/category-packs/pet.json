@@ -1,0 +1,334 @@
+{
+  "$schema": "../schemas/category-pack.schema.json",
+  "key": "pet",
+  "name": "宠物用品",
+  "version": "1.0.0",
+  "status": "active",
+  "maturity": "standard",
+  "description": "主粮零食、清洁护理、窝垫出行、玩具服饰。适用宠物/体型决定能不能用，原料/安全决定复不复购；禁止治疗/处方等医疗宣称。",
+  "aliases": [
+    "宠物",
+    "猫粮",
+    "狗粮",
+    "宠物零食",
+    "猫砂",
+    "宠物玩具",
+    "宠物窝",
+    "牵引绳",
+    "宠物洗护"
+  ],
+  "decisionPath": [
+    {
+      "step": 1,
+      "key": "pet_fit",
+      "question": "适合我家宠物/体型吗？",
+      "weight": 0.3,
+      "signals": [
+        "宠物类型",
+        "体型/年龄",
+        "尺寸"
+      ]
+    },
+    {
+      "step": 2,
+      "key": "ingredient_safety",
+      "question": "原料/材质安全吗？",
+      "weight": 0.3,
+      "signals": [
+        "原料",
+        "检测",
+        "材质"
+      ]
+    },
+    {
+      "step": 3,
+      "key": "spec_cycle",
+      "question": "规格/使用周期是否合适？",
+      "weight": 0.25,
+      "signals": [
+        "净含量",
+        "保质期",
+        "耐用"
+      ]
+    },
+    {
+      "step": 4,
+      "key": "price",
+      "question": "价格/复购是否划算？",
+      "weight": 0.15,
+      "signals": [
+        "单价",
+        "套装",
+        "复购周期"
+      ]
+    }
+  ],
+  "sellingDimensions": [
+    {
+      "key": "ingredient",
+      "name": "原料/成分",
+      "question": "原料是否安全、有营养？",
+      "priority": 1,
+      "evidenceHints": [
+        "原料表",
+        "检测",
+        "产地"
+      ],
+      "description": "原料+检测是复购核心。"
+    },
+    {
+      "key": "suitability",
+      "name": "适用宠物",
+      "question": "适合我家宠物吗？",
+      "priority": 2,
+      "evidenceHints": [
+        "体型",
+        "年龄",
+        "尺寸"
+      ],
+      "description": "适用体型/年龄必须具体。"
+    },
+    {
+      "key": "safety",
+      "name": "安全",
+      "question": "会不会伤到宠物？",
+      "priority": 3,
+      "evidenceHints": [
+        "材质",
+        "结构",
+        "检测"
+      ],
+      "description": "安全要落到材质/结构。"
+    },
+    {
+      "key": "durability",
+      "name": "耐用",
+      "question": "经不经得起折腾？",
+      "priority": 4,
+      "evidenceHints": [
+        "材质",
+        "承重",
+        "结构"
+      ],
+      "description": "耐用要有结构/测试。"
+    },
+    {
+      "key": "clean",
+      "name": "易清洁",
+      "question": "好不好清洗？",
+      "priority": 5,
+      "evidenceHints": [
+        "可拆洗",
+        "材质",
+        "清洁方式"
+      ],
+      "description": "清洁方式要真实。"
+    },
+    {
+      "key": "value",
+      "name": "性价比/复购",
+      "question": "长期用划不划算？",
+      "priority": 6,
+      "evidenceHints": [
+        "净含量",
+        "复购周期",
+        "耐用"
+      ],
+      "description": "用规格/周期支撑价值。"
+    }
+  ],
+  "mainSlotPolicy": {
+    "core": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "optional": [
+      "size",
+      "package",
+      "steps",
+      "compare"
+    ],
+    "defaultOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "platformHints": {
+      "taobao": [
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene",
+        "packshot"
+      ],
+      "jd": [
+        "packshot",
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene"
+      ],
+      "pdd": [
+        "packshot",
+        "selling_point",
+        "angle45",
+        "detail",
+        "scene"
+      ],
+      "douyin": [
+        "scene",
+        "selling_point",
+        "detail",
+        "angle45",
+        "packshot"
+      ],
+      "1688": [
+        "packshot",
+        "selling_point",
+        "detail",
+        "angle45",
+        "scene"
+      ],
+      "amazon": [
+        "packshot",
+        "angle45",
+        "detail",
+        "scene",
+        "selling_point"
+      ]
+    },
+    "maxCorePlusOptional": 8
+  },
+  "detailRecipe": {
+    "core": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package"
+    ],
+    "conditional": [
+      {
+        "role": "trust",
+        "enableWhen": "有真实检测/原料/产地证明",
+        "defaultOn": false,
+        "evidenceRequired": true,
+        "fallbackRole": "guidance"
+      },
+      {
+        "role": "delivery",
+        "enableWhen": "包装/保鲜/物流影响购买",
+        "defaultOn": true,
+        "evidenceRequired": false,
+        "fallbackRole": "guidance"
+      }
+    ],
+    "optional": [
+      "faq"
+    ],
+    "defaultOrder": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package",
+      "delivery",
+      "faq"
+    ],
+    "minScreens": 8,
+    "maxScreens": 12,
+    "mergeRules": [
+      "FAQ 并入选购：问题少于 3 条时",
+      "包装并入交付：包装说明少时",
+      "信任并入交付：无检测但有原料证明时",
+      "品牌并入首屏：品牌故事短时"
+    ]
+  },
+  "compliance": {
+    "bannedClaims": [
+      "治疗",
+      "预防疾病",
+      "百分百安全",
+      "人可食用",
+      "处方",
+      "永久耐用"
+    ],
+    "forbiddenWithoutEvidence": [
+      "无谷",
+      "低敏",
+      "处方",
+      "进口",
+      "有机",
+      "抗菌",
+      "防摔"
+    ],
+    "requiredDisclaimers": [
+      "请根据宠物体型/年龄选择",
+      "换粮请循序渐进",
+      "本品不能替代药品"
+    ],
+    "platformNotes": [
+      "宠物食品需展示原料/保质期信息",
+      "不得宣称治疗/预防疾病",
+      "活体/宠物图片需授权"
+    ],
+    "aiLabelRequired": true
+  },
+  "copyTone": {
+    "tone": "亲切、专业、场景化",
+    "voice": [
+      "先宠物后产品",
+      "用原料/场景说话",
+      "不卖焦虑"
+    ],
+    "do": [
+      "写清适用体型/原料",
+      "给喂食/使用建议",
+      "提示安全边界"
+    ],
+    "dont": [
+      "承诺治疗/预防",
+      "编造无谷/低敏",
+      "用“百分百安全”"
+    ],
+    "headlineStyle": "宠物/场景 + 原料/安全点，中文 ≤12 字",
+    "bulletStyle": "一条一个原料/适用/安全点，每条 ≤8 字"
+  },
+  "fewShots": [
+    {
+      "id": "pet-fs-001",
+      "product": "冻干鸡胸肉粒",
+      "inputSummary": "鸡胸肉单一原料，500 g，18 个月保质期，全犬种 3 月龄以上，有菌落检测，无“无谷”认证。",
+      "expectedDecisionPath": [
+        "pet_fit",
+        "ingredient_safety",
+        "spec_cycle",
+        "price"
+      ],
+      "expectedDetailRoles": [
+        "hero",
+        "specs",
+        "benefits",
+        "parameters",
+        "structure",
+        "scenarios",
+        "guidance",
+        "package",
+        "delivery",
+        "faq"
+      ],
+      "notes": "不写“无谷/低敏/治疗”；原料+检测做信任；喂食量按体重；包装防潮。"
+    }
+  ]
+}

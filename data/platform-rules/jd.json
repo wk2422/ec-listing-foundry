@@ -1,0 +1,66 @@
+{
+  "$schema": "../schemas/platform-rule.schema.json",
+  "key": "jd",
+  "name": "京东",
+  "version": "2026-11",
+  "status": "active",
+  "mainImages": {
+    "minCount": 5,
+    "maxCount": 5,
+    "ratio": [
+      "1:1"
+    ],
+    "minSize": 800,
+    "whiteBgIndex": 1,
+    "whiteBgRequired": true,
+    "productFill": [
+      0.7,
+      0.8
+    ],
+    "textAllowedOnMain": true,
+    "textAllowedOnFirst": true,
+    "preferredSlotOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "allowedOptionalSlots": [
+      "parameters",
+      "size",
+      "package",
+      "compare"
+    ]
+  },
+  "detail": {
+    "width": 750,
+    "ratio": [
+      "3:4"
+    ],
+    "maxModules": 12,
+    "longImage": true
+  },
+  "copy": {
+    "headlineMax": 12,
+    "subheadMax": 12,
+    "bulletMax": 8,
+    "bannedWords": [
+      "第一",
+      "最",
+      "顶级",
+      "绝对",
+      "100%",
+      "永久",
+      "零风险",
+      "国家级",
+      "全网最低"
+    ]
+  },
+  "notes": [
+    "白底优先，首图干净，突出规格/参数",
+    "一图一重点，文案稳重，避免夸张促销",
+    "详情页按 750 宽长图输出，参数/规格尽早出现",
+    "平台规则版本化；生成前展示“按京东 v2026-11 规则生成”"
+  ]
+}

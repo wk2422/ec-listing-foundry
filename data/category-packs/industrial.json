@@ -1,0 +1,379 @@
+{
+  "$schema": "../schemas/category-pack.schema.json",
+  "key": "industrial",
+  "name": "工业品",
+  "version": "1.0.0",
+  "status": "active",
+  "maturity": "deep",
+  "description": "仪器仪表、阀门泵、电气、五金与工业耗材。购买决策由参数匹配和工况适配驱动，视觉必须服从真实结构与安装关系。",
+  "aliases": [
+    "工业品",
+    "工业设备",
+    "仪器仪表",
+    "传感器",
+    "变送器",
+    "阀门",
+    "水泵",
+    "电机",
+    "电气",
+    "五金",
+    "工业耗材",
+    "B2B",
+    "1688"
+  ],
+  "decisionPath": [
+    {
+      "step": 1,
+      "key": "parameter_fit",
+      "question": "参数是否匹配工况？",
+      "weight": 0.35,
+      "signals": [
+        "量程",
+        "精度",
+        "介质",
+        "温度/压力",
+        "功率",
+        "接口"
+      ]
+    },
+    {
+      "step": 2,
+      "key": "working_condition",
+      "question": "安装与工况能不能用？",
+      "weight": 0.25,
+      "signals": [
+        "安装方式",
+        "防护等级",
+        "材质",
+        "供电",
+        "输出信号"
+      ]
+    },
+    {
+      "step": 3,
+      "key": "qualification_delivery",
+      "question": "资质、交期和服务是否可靠？",
+      "weight": 0.2,
+      "signals": [
+        "认证",
+        "检测报告",
+        "起订量",
+        "交期",
+        "质保"
+      ]
+    },
+    {
+      "step": 4,
+      "key": "price",
+      "question": "价格是否在预算内？",
+      "weight": 0.2,
+      "signals": [
+        "单价",
+        "阶梯价",
+        "含税",
+        "运费"
+      ]
+    }
+  ],
+  "sellingDimensions": [
+    {
+      "key": "precision",
+      "name": "精度/稳定",
+      "question": "测量或控制是否精准、长期稳定？",
+      "priority": 1,
+      "evidenceHints": [
+        "精度参数",
+        "重复性测试",
+        "温漂指标"
+      ],
+      "description": "用可量化指标替代“高精度”形容词。"
+    },
+    {
+      "key": "durability",
+      "name": "耐用/防护",
+      "question": "在目标工况下能不能长期用？",
+      "priority": 2,
+      "evidenceHints": [
+        "材质",
+        "防护等级",
+        "密封结构",
+        "寿命测试"
+      ],
+      "description": "材质、密封和防护是耐用的证据链。"
+    },
+    {
+      "key": "install",
+      "name": "安装/适配",
+      "question": "现场能不能顺利装上去？",
+      "priority": 3,
+      "evidenceHints": [
+        "接口标准",
+        "安装尺寸",
+        "接线图",
+        "附件"
+      ],
+      "description": "安装适配是工业品退货和差评的高发点。"
+    },
+    {
+      "key": "compatibility",
+      "name": "信号/系统兼容",
+      "question": "能不能接入现有控制系统？",
+      "priority": 4,
+      "evidenceHints": [
+        "输出信号",
+        "供电",
+        "协议",
+        "接口"
+      ],
+      "description": "兼容性决定是否需要额外改造。"
+    },
+    {
+      "key": "service",
+      "name": "选型/交期服务",
+      "question": "选型、定制和交付是否省心？",
+      "priority": 5,
+      "evidenceHints": [
+        "选型表",
+        "技术支持",
+        "交期政策",
+        "质保"
+      ],
+      "description": "服务必须写真实可执行的内容。"
+    },
+    {
+      "key": "cost",
+      "name": "综合成本",
+      "question": "总拥有成本是否合理？",
+      "priority": 6,
+      "evidenceHints": [
+        "单价",
+        "耗材",
+        "维护周期",
+        "安装成本"
+      ],
+      "description": "不要只比单价，要讲安装和维护成本。"
+    }
+  ],
+  "mainSlotPolicy": {
+    "core": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "optional": [
+      "function",
+      "size",
+      "compare",
+      "package"
+    ],
+    "defaultOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "platformHints": {
+      "taobao": [
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene",
+        "packshot"
+      ],
+      "jd": [
+        "packshot",
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene"
+      ],
+      "pdd": [
+        "packshot",
+        "selling_point",
+        "angle45",
+        "detail",
+        "scene"
+      ],
+      "douyin": [
+        "scene",
+        "selling_point",
+        "angle45",
+        "detail",
+        "packshot"
+      ],
+      "1688": [
+        "packshot",
+        "angle45",
+        "selling_point",
+        "scene",
+        "detail"
+      ],
+      "amazon": [
+        "packshot",
+        "angle45",
+        "detail",
+        "scene",
+        "selling_point"
+      ]
+    },
+    "maxCorePlusOptional": 8
+  },
+  "detailRecipe": {
+    "core": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package"
+    ],
+    "conditional": [
+      {
+        "role": "trust",
+        "enableWhen": "有真实认证、检测报告、工厂或资质",
+        "defaultOn": false,
+        "evidenceRequired": true,
+        "fallbackRole": "guidance"
+      },
+      {
+        "role": "service",
+        "enableWhen": "有非标定制、安装、企业采购或售后支持",
+        "defaultOn": false,
+        "evidenceRequired": true,
+        "fallbackRole": "delivery"
+      },
+      {
+        "role": "delivery",
+        "enableWhen": "包装、交期或售后影响采购决策",
+        "defaultOn": true,
+        "evidenceRequired": false,
+        "fallbackRole": "guidance"
+      }
+    ],
+    "optional": [
+      "compare"
+    ],
+    "defaultOrder": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package",
+      "compare",
+      "service"
+    ],
+    "minScreens": 8,
+    "maxScreens": 10,
+    "mergeRules": [
+      "服务并入交付：无独立服务内容时，服务项并入交付屏",
+      "对比并入选购：型号差异简单时，对比并入选购屏",
+      "参数并入规格：参数较少时，参数并入规格屏",
+      "信任并入交付：无证书但包装/质保可证明时，信任并入交付屏"
+    ]
+  },
+  "compliance": {
+    "bannedClaims": [
+      "行业第一",
+      "零误差",
+      "永久稳定",
+      "全场景适用",
+      "绝对安全",
+      "100% 防水"
+    ],
+    "forbiddenWithoutEvidence": [
+      "防爆",
+      "卫生级",
+      "食品级",
+      "CE",
+      "RoHS",
+      "IP68",
+      "SIL",
+      "Ex d"
+    ],
+    "requiredDisclaimers": [
+      "参数以实物铭牌/说明书为准",
+      "选型需结合现场工况确认"
+    ],
+    "platformNotes": [
+      "1688 可突出起订量、交期和工厂能力，但需真实",
+      "Amazon 首图不得出现认证标志或文字，除非规则允许"
+    ],
+    "aiLabelRequired": true
+  },
+  "copyTone": {
+    "tone": "专业、克制、可信",
+    "voice": [
+      "工程师视角",
+      "先参数后利益",
+      "少形容词多证据"
+    ],
+    "do": [
+      "用具体数值和工况边界",
+      "说明安装/兼容条件",
+      "给出选型建议"
+    ],
+    "dont": [
+      "堆砌“高端/领先”",
+      "承诺零故障",
+      "编造认证或案例"
+    ],
+    "headlineStyle": "参数/工况 + 结果，中文 ≤12 字，英文 3–6 词",
+    "bulletStyle": "一条一个硬指标，带数值或适用条件"
+  },
+  "fewShots": [
+    {
+      "id": "ind-fs-001",
+      "product": "压力变送器",
+      "inputSummary": "304 不锈钢外壳，0–1.6 MPa，4–20 mA，G1/2 螺纹，用于冷冻水回水管；无防爆证书。",
+      "expectedDecisionPath": [
+        "parameter_fit",
+        "working_condition",
+        "qualification_delivery",
+        "price"
+      ],
+      "expectedDetailRoles": [
+        "hero",
+        "specs",
+        "benefits",
+        "parameters",
+        "structure",
+        "scenarios",
+        "guidance",
+        "compare",
+        "delivery"
+      ],
+      "notes": "无防爆/CE 证书，不得出信任屏；服务未提供则并入交付；对比只做同系列量程。"
+    },
+    {
+      "id": "ind-fs-002",
+      "product": "不锈钢法兰球阀",
+      "inputSummary": "DN50，PN16，316L 阀体，PTFE 密封，介质为弱腐蚀液体，有第三方检测报告。",
+      "expectedDecisionPath": [
+        "parameter_fit",
+        "working_condition",
+        "qualification_delivery",
+        "price"
+      ],
+      "expectedDetailRoles": [
+        "hero",
+        "specs",
+        "benefits",
+        "parameters",
+        "structure",
+        "scenarios",
+        "guidance",
+        "trust",
+        "delivery"
+      ],
+      "notes": "有检测报告可出信任屏；重点拍法兰密封面和阀杆结构，不写“零泄漏”。"
+    }
+  ]
+}

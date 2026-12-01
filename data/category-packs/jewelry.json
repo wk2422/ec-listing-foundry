@@ -1,0 +1,337 @@
+{
+  "$schema": "../schemas/category-pack.schema.json",
+  "key": "jewelry",
+  "name": "珠宝首饰/腕表",
+  "version": "1.0.0",
+  "status": "active",
+  "maturity": "standard",
+  "description": "黄金银饰、宝石玉石、腕表与眼镜。材质/真伪决定信不信，工艺/证书决定值不值；微距和光影必须真实，不伪造证书/纯度/产地。",
+  "aliases": [
+    "珠宝",
+    "首饰",
+    "黄金",
+    "银饰",
+    "钻石",
+    "玉石",
+    "腕表",
+    "手表",
+    "眼镜",
+    "项链",
+    "戒指"
+  ],
+  "decisionPath": [
+    {
+      "step": 1,
+      "key": "material_authenticity",
+      "question": "材质/真伪是否可信？",
+      "weight": 0.35,
+      "signals": [
+        "材质/纯度",
+        "克重",
+        "证书"
+      ]
+    },
+    {
+      "step": 2,
+      "key": "craft",
+      "question": "工艺/设计是否值这个价？",
+      "weight": 0.25,
+      "signals": [
+        "工艺",
+        "镶嵌",
+        "细节"
+      ]
+    },
+    {
+      "step": 3,
+      "key": "style_occasion",
+      "question": "款式/场合是否适合？",
+      "weight": 0.25,
+      "signals": [
+        "款式",
+        "尺寸/圈口",
+        "场合"
+      ]
+    },
+    {
+      "step": 4,
+      "key": "value",
+      "question": "价格/保值是否合理？",
+      "weight": 0.15,
+      "signals": [
+        "克重",
+        "工费",
+        "售后"
+      ]
+    }
+  ],
+  "sellingDimensions": [
+    {
+      "key": "material",
+      "name": "材质/纯度",
+      "question": "材质是否真实、值钱？",
+      "priority": 1,
+      "evidenceHints": [
+        "纯度印记",
+        "克重",
+        "证书"
+      ],
+      "description": "材质+克重+证书是信任三角。"
+    },
+    {
+      "key": "craft",
+      "name": "工艺",
+      "question": "工艺是否精细？",
+      "priority": 2,
+      "evidenceHints": [
+        "微距",
+        "镶嵌",
+        "打磨"
+      ],
+      "description": "工艺用微距证明，不写“大师作”。"
+    },
+    {
+      "key": "design",
+      "name": "设计/款式",
+      "question": "款式是否好看、适合？",
+      "priority": 3,
+      "evidenceHints": [
+        "佩戴图",
+        "款式",
+        "场合"
+      ],
+      "description": "用真实佩戴/搭配说明。"
+    },
+    {
+      "key": "certificate",
+      "name": "证书/真伪",
+      "question": "有没有可信证书？",
+      "priority": 4,
+      "evidenceHints": [
+        "证书",
+        "检测机构",
+        "编号"
+      ],
+      "description": "证书必须真实可查。"
+    },
+    {
+      "key": "occasion",
+      "name": "场合/礼赠",
+      "question": "适合什么场合/送人？",
+      "priority": 5,
+      "evidenceHints": [
+        "佩戴场景",
+        "礼盒"
+      ],
+      "description": "场合要真实，不强行婚嫁。"
+    },
+    {
+      "key": "value",
+      "name": "价值/保值",
+      "question": "价格是否合理？",
+      "priority": 6,
+      "evidenceHints": [
+        "克重",
+        "工费",
+        "售后"
+      ],
+      "description": "不承诺保值/升值。"
+    }
+  ],
+  "mainSlotPolicy": {
+    "core": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "optional": [
+      "model",
+      "size",
+      "package",
+      "compare"
+    ],
+    "defaultOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "platformHints": {
+      "taobao": [
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene",
+        "packshot"
+      ],
+      "jd": [
+        "packshot",
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene"
+      ],
+      "pdd": [
+        "packshot",
+        "selling_point",
+        "angle45",
+        "detail",
+        "scene"
+      ],
+      "douyin": [
+        "scene",
+        "selling_point",
+        "detail",
+        "angle45",
+        "packshot"
+      ],
+      "1688": [
+        "packshot",
+        "detail",
+        "selling_point",
+        "angle45",
+        "scene"
+      ],
+      "amazon": [
+        "packshot",
+        "angle45",
+        "detail",
+        "scene",
+        "selling_point"
+      ]
+    },
+    "maxCorePlusOptional": 8
+  },
+  "detailRecipe": {
+    "core": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package"
+    ],
+    "conditional": [
+      {
+        "role": "trust",
+        "enableWhen": "有真实证书/检测/产地证明",
+        "defaultOn": false,
+        "evidenceRequired": true,
+        "fallbackRole": "guidance"
+      },
+      {
+        "role": "delivery",
+        "enableWhen": "礼盒/保价/售后影响购买",
+        "defaultOn": true,
+        "evidenceRequired": false,
+        "fallbackRole": "guidance"
+      }
+    ],
+    "optional": [
+      "care",
+      "brand",
+      "compare"
+    ],
+    "defaultOrder": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package",
+      "trust",
+      "care",
+      "delivery"
+    ],
+    "minScreens": 8,
+    "maxScreens": 11,
+    "mergeRules": [
+      "保养并入选购：保养内容少时",
+      "包装并入交付：包装说明少时",
+      "品牌并入首屏：品牌故事短时",
+      "信任并入交付：无证书但有检测时"
+    ]
+  },
+  "compliance": {
+    "bannedClaims": [
+      "保值",
+      "升值",
+      "永不褪色",
+      "绝对真品",
+      "大师作",
+      "纯天然"
+    ],
+    "forbiddenWithoutEvidence": [
+      "证书",
+      "足金",
+      "天然",
+      "产地",
+      "钻石",
+      "和田玉",
+      "保值"
+    ],
+    "requiredDisclaimers": [
+      "证书/克重以实物及随附证书为准",
+      "图片因光线/屏幕存在色差"
+    ],
+    "platformNotes": [
+      "珠宝类目需展示材质/克重/证书信息（如平台要求）",
+      "不得承诺保值/升值",
+      "不得伪造检测证书"
+    ],
+    "aiLabelRequired": true
+  },
+  "copyTone": {
+    "tone": "克制、高级、重证据",
+    "voice": [
+      "先材质后设计",
+      "用克重/工艺说话",
+      "不承诺保值"
+    ],
+    "do": [
+      "写清材质/克重/尺寸",
+      "用证书/工艺支撑",
+      "提示保养"
+    ],
+    "dont": [
+      "承诺保值/升值",
+      "编造证书/产地",
+      "用“大师作”"
+    ],
+    "headlineStyle": "材质/工艺 + 场合，中文 ≤12 字",
+    "bulletStyle": "一条一个材质/工艺/尺寸点，每条 ≤8 字"
+  },
+  "fewShots": [
+    {
+      "id": "jewelry-fs-001",
+      "product": "足金古法手镯",
+      "inputSummary": "足金 999，克重 18.6 g，圈口 56，古法錾刻，有 NGTC 证书，无保值承诺。",
+      "expectedDecisionPath": [
+        "material_authenticity",
+        "craft",
+        "style_occasion",
+        "value"
+      ],
+      "expectedDetailRoles": [
+        "hero",
+        "specs",
+        "benefits",
+        "parameters",
+        "structure",
+        "scenarios",
+        "guidance",
+        "trust",
+        "care",
+        "delivery"
+      ],
+      "notes": "证书/克重/纯度必须真实；不写保值/升值；微距展示錾刻工艺；保养替代包装。"
+    }
+  ]
+}

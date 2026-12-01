@@ -1,0 +1,335 @@
+{
+  "$schema": "../schemas/category-pack.schema.json",
+  "key": "sports",
+  "name": "运动户外",
+  "version": "1.0.0",
+  "status": "active",
+  "maturity": "standard",
+  "description": "健身器材、露营徒步、骑行球类、运动服饰护具。运动场景决定买不买，参数/承重决定能不能用；禁止编造防水/承重/专业认证。",
+  "aliases": [
+    "运动",
+    "户外",
+    "健身",
+    "露营",
+    "徒步",
+    "骑行",
+    "球类",
+    "瑜伽",
+    "运动服饰",
+    "护具"
+  ],
+  "decisionPath": [
+    {
+      "step": 1,
+      "key": "sport_scene",
+      "question": "适合我的运动/场景吗？",
+      "weight": 0.35,
+      "signals": [
+        "运动类型",
+        "使用环境",
+        "强度"
+      ]
+    },
+    {
+      "step": 2,
+      "key": "parameter_load",
+      "question": "尺寸/承重/参数是否够用？",
+      "weight": 0.3,
+      "signals": [
+        "承重",
+        "尺寸",
+        "材质"
+      ]
+    },
+    {
+      "step": 3,
+      "key": "portable_durable",
+      "question": "便携/耐用是否满足？",
+      "weight": 0.2,
+      "signals": [
+        "重量",
+        "折叠",
+        "耐磨"
+      ]
+    },
+    {
+      "step": 4,
+      "key": "price",
+      "question": "价格是否值得？",
+      "weight": 0.15,
+      "signals": [
+        "单价",
+        "套装",
+        "保修"
+      ]
+    }
+  ],
+  "sellingDimensions": [
+    {
+      "key": "function",
+      "name": "功能/适配",
+      "question": "能不能满足这项运动？",
+      "priority": 1,
+      "evidenceHints": [
+        "运动场景",
+        "参数",
+        "测试"
+      ],
+      "description": "用场景+参数说明，不泛泛“专业”。"
+    },
+    {
+      "key": "durability",
+      "name": "耐用/承重",
+      "question": "经不经得起用？",
+      "priority": 2,
+      "evidenceHints": [
+        "材质",
+        "承重测试",
+        "结构"
+      ],
+      "description": "承重/耐用必须有测试/结构依据。"
+    },
+    {
+      "key": "portable",
+      "name": "便携/收纳",
+      "question": "带出门/收纳方不方便？",
+      "priority": 3,
+      "evidenceHints": [
+        "重量",
+        "折叠",
+        "收纳尺寸"
+      ],
+      "description": "用重量/收纳尺寸，不写“轻便”了事。"
+    },
+    {
+      "key": "fit",
+      "name": "尺寸/适配",
+      "question": "适合我的身高/体型吗？",
+      "priority": 4,
+      "evidenceHints": [
+        "尺寸",
+        "适用身高",
+        "调节"
+      ],
+      "description": "适配范围要真实。"
+    },
+    {
+      "key": "safety",
+      "name": "安全",
+      "question": "使用安全吗？",
+      "priority": 5,
+      "evidenceHints": [
+        "结构",
+        "认证",
+        "测试"
+      ],
+      "description": "安全要落到结构/测试。"
+    },
+    {
+      "key": "value",
+      "name": "性价比",
+      "question": "价格是否值得？",
+      "priority": 6,
+      "evidenceHints": [
+        "材质",
+        "配件",
+        "保修"
+      ],
+      "description": "用材质/配件支撑价值。"
+    }
+  ],
+  "mainSlotPolicy": {
+    "core": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "optional": [
+      "size",
+      "steps",
+      "compare",
+      "package"
+    ],
+    "defaultOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "platformHints": {
+      "taobao": [
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene",
+        "packshot"
+      ],
+      "jd": [
+        "packshot",
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene"
+      ],
+      "pdd": [
+        "packshot",
+        "selling_point",
+        "angle45",
+        "detail",
+        "scene"
+      ],
+      "douyin": [
+        "scene",
+        "selling_point",
+        "detail",
+        "angle45",
+        "packshot"
+      ],
+      "1688": [
+        "packshot",
+        "selling_point",
+        "detail",
+        "angle45",
+        "scene"
+      ],
+      "amazon": [
+        "packshot",
+        "angle45",
+        "detail",
+        "scene",
+        "selling_point"
+      ]
+    },
+    "maxCorePlusOptional": 8
+  },
+  "detailRecipe": {
+    "core": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package"
+    ],
+    "conditional": [
+      {
+        "role": "trust",
+        "enableWhen": "有真实承重/安全测试或认证",
+        "defaultOn": false,
+        "evidenceRequired": true,
+        "fallbackRole": "guidance"
+      },
+      {
+        "role": "delivery",
+        "enableWhen": "大件/包装/保修影响购买",
+        "defaultOn": true,
+        "evidenceRequired": false,
+        "fallbackRole": "guidance"
+      }
+    ],
+    "optional": [
+      "compare",
+      "accessories"
+    ],
+    "defaultOrder": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package",
+      "compare",
+      "accessories",
+      "delivery"
+    ],
+    "minScreens": 8,
+    "maxScreens": 12,
+    "mergeRules": [
+      "配件并入交付：配件少时",
+      "包装并入交付：包装说明少时",
+      "对比并入选购：型号少时",
+      "信任并入选购：无测试但结构可证明时"
+    ]
+  },
+  "compliance": {
+    "bannedClaims": [
+      "永不损坏",
+      "100% 防水",
+      "专业级",
+      "绝对安全",
+      "减轻伤病"
+    ],
+    "forbiddenWithoutEvidence": [
+      "承重",
+      "防水",
+      "防滑",
+      "认证",
+      "专业",
+      "竞技级"
+    ],
+    "requiredDisclaimers": [
+      "使用前请检查结构/锁扣",
+      "请按承重/适用身高使用",
+      "运动有风险，请量力而行"
+    ],
+    "platformNotes": [
+      "运动器材需标注承重/适用身高/安全提示",
+      "不得宣称医疗/康复功效",
+      "危险动作画面需谨慎"
+    ],
+    "aiLabelRequired": true
+  },
+  "copyTone": {
+    "tone": "活力、专业、场景化",
+    "voice": [
+      "先运动后参数",
+      "用场景/承重说话",
+      "不喊口号"
+    ],
+    "do": [
+      "写清适用运动/承重",
+      "给安装/使用建议",
+      "提示安全边界"
+    ],
+    "dont": [
+      "承诺专业级/永不损坏",
+      "编造测试",
+      "鼓励危险动作"
+    ],
+    "headlineStyle": "运动/场景 + 功能点，中文 ≤12 字",
+    "bulletStyle": "一条一个功能/承重/便携点，每条 ≤8 字"
+  },
+  "fewShots": [
+    {
+      "id": "sports-fs-001",
+      "product": "折叠露营椅",
+      "inputSummary": "7075 铝合金+牛津布，展开 55×55×68 cm，承重 150 kg，2.8 kg，一键折叠，有静态承重测试，无防水认证。",
+      "expectedDecisionPath": [
+        "sport_scene",
+        "parameter_load",
+        "portable_durable",
+        "price"
+      ],
+      "expectedDetailRoles": [
+        "hero",
+        "specs",
+        "benefits",
+        "parameters",
+        "structure",
+        "scenarios",
+        "guidance",
+        "compare",
+        "accessories",
+        "delivery"
+      ],
+      "notes": "承重/折叠是核心；不写 100% 防水；承重测试只写测试条件；场景用真实露营。"
+    }
+  ]
+}

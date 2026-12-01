@@ -1,0 +1,66 @@
+{
+  "$schema": "../schemas/platform-rule.schema.json",
+  "key": "alibaba",
+  "name": "1688",
+  "version": "2026-11",
+  "status": "active",
+  "mainImages": {
+    "minCount": 5,
+    "maxCount": 5,
+    "ratio": [
+      "1:1"
+    ],
+    "minSize": 750,
+    "whiteBgIndex": 1,
+    "whiteBgRequired": false,
+    "productFill": [
+      0.65,
+      0.85
+    ],
+    "textAllowedOnMain": true,
+    "textAllowedOnFirst": true,
+    "preferredSlotOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "allowedOptionalSlots": [
+      "compare",
+      "package",
+      "function",
+      "size"
+    ]
+  },
+  "detail": {
+    "width": 750,
+    "ratio": [
+      "3:4"
+    ],
+    "maxModules": 12,
+    "longImage": true
+  },
+  "copy": {
+    "headlineMax": 12,
+    "subheadMax": 12,
+    "bulletMax": 8,
+    "bannedWords": [
+      "第一",
+      "最",
+      "顶级",
+      "绝对",
+      "100%",
+      "永久",
+      "零风险",
+      "国家级",
+      "全网最低"
+    ]
+  },
+  "notes": [
+    "B2B 场景：突出源头、参数、起订量、交期和工厂能力（均需真实）",
+    "白底或工厂实拍均可；首图干净，参数图可前置",
+    "详情页按 750 宽长图输出，参数/服务/交期尽早出现",
+    "平台规则版本化；生成前展示“按 1688 v2026-11 规则生成”"
+  ]
+}

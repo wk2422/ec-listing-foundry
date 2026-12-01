@@ -1,0 +1,342 @@
+{
+  "$schema": "../schemas/category-pack.schema.json",
+  "key": "digital",
+  "name": "3C 数码/小家电",
+  "version": "1.0.0",
+  "status": "active",
+  "maturity": "standard",
+  "description": "手机配件、耳机音箱、智能设备、厨房小电。参数/兼容决定能不能用，场景/体验决定想不想买；禁止虚标和伪造接口。",
+  "aliases": [
+    "3C",
+    "数码",
+    "小家电",
+    "手机配件",
+    "耳机",
+    "音箱",
+    "充电器",
+    "智能设备",
+    "厨房电器",
+    "数码配件"
+  ],
+  "decisionPath": [
+    {
+      "step": 1,
+      "key": "parameter_compat",
+      "question": "参数/兼容性是否匹配？",
+      "weight": 0.35,
+      "signals": [
+        "型号",
+        "接口",
+        "功率",
+        "协议",
+        "兼容列表"
+      ]
+    },
+    {
+      "step": 2,
+      "key": "experience",
+      "question": "用起来体验好不好？",
+      "weight": 0.25,
+      "signals": [
+        "操作",
+        "续航",
+        "噪音",
+        "便携"
+      ]
+    },
+    {
+      "step": 3,
+      "key": "warranty",
+      "question": "品牌/保修是否可靠？",
+      "weight": 0.2,
+      "signals": [
+        "品牌",
+        "保修",
+        "认证",
+        "评价"
+      ]
+    },
+    {
+      "step": 4,
+      "key": "price",
+      "question": "价格是否值得？",
+      "weight": 0.2,
+      "signals": [
+        "单价",
+        "配件",
+        "套装"
+      ]
+    }
+  ],
+  "sellingDimensions": [
+    {
+      "key": "performance",
+      "name": "性能",
+      "question": "参数/性能是否够用？",
+      "priority": 1,
+      "evidenceHints": [
+        "核心参数",
+        "实测",
+        "认证"
+      ],
+      "description": "用参数+测试条件，不虚标。"
+    },
+    {
+      "key": "compatibility",
+      "name": "兼容/接口",
+      "question": "能不能接我的设备？",
+      "priority": 2,
+      "evidenceHints": [
+        "兼容列表",
+        "接口",
+        "协议"
+      ],
+      "description": "兼容性必须具体到型号/协议。"
+    },
+    {
+      "key": "portable",
+      "name": "便携/尺寸",
+      "question": "带出门/摆放是否方便？",
+      "priority": 3,
+      "evidenceHints": [
+        "尺寸",
+        "重量",
+        "收纳"
+      ],
+      "description": "用尺寸/重量，不写“小巧”了事。"
+    },
+    {
+      "key": "battery",
+      "name": "续航/供电",
+      "question": "能用多久/供电稳不稳？",
+      "priority": 4,
+      "evidenceHints": [
+        "电池容量",
+        "续航测试",
+        "功率"
+      ],
+      "description": "续航要写测试条件。"
+    },
+    {
+      "key": "experience",
+      "name": "体验",
+      "question": "操作/噪音/手感如何？",
+      "priority": 5,
+      "evidenceHints": [
+        "操作图",
+        "噪音值",
+        "材质"
+      ],
+      "description": "体验要可感知，不堆参数。"
+    },
+    {
+      "key": "value",
+      "name": "性价比",
+      "question": "价格/配件是否划算？",
+      "priority": 6,
+      "evidenceHints": [
+        "单价",
+        "配件",
+        "保修"
+      ],
+      "description": "用配件/保修支撑价值。"
+    }
+  ],
+  "mainSlotPolicy": {
+    "core": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "optional": [
+      "function",
+      "size",
+      "compare",
+      "package",
+      "second_selling_point"
+    ],
+    "defaultOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "platformHints": {
+      "taobao": [
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene",
+        "packshot"
+      ],
+      "jd": [
+        "packshot",
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene"
+      ],
+      "pdd": [
+        "packshot",
+        "selling_point",
+        "angle45",
+        "detail",
+        "scene"
+      ],
+      "douyin": [
+        "scene",
+        "selling_point",
+        "detail",
+        "angle45",
+        "packshot"
+      ],
+      "1688": [
+        "packshot",
+        "selling_point",
+        "detail",
+        "angle45",
+        "scene"
+      ],
+      "amazon": [
+        "packshot",
+        "angle45",
+        "detail",
+        "scene",
+        "selling_point"
+      ]
+    },
+    "maxCorePlusOptional": 8
+  },
+  "detailRecipe": {
+    "core": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package"
+    ],
+    "conditional": [
+      {
+        "role": "trust",
+        "enableWhen": "有真实 3C/CE/FCC 或检测报告",
+        "defaultOn": false,
+        "evidenceRequired": true,
+        "fallbackRole": "guidance"
+      },
+      {
+        "role": "delivery",
+        "enableWhen": "包装/保修/物流影响购买",
+        "defaultOn": true,
+        "evidenceRequired": false,
+        "fallbackRole": "guidance"
+      }
+    ],
+    "optional": [
+      "compare",
+      "faq",
+      "accessories"
+    ],
+    "defaultOrder": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package",
+      "compare",
+      "delivery",
+      "faq"
+    ],
+    "minScreens": 8,
+    "maxScreens": 12,
+    "mergeRules": [
+      "FAQ 并入选购：问题少于 3 条时",
+      "配件并入交付：配件少时",
+      "包装并入交付：包装说明少时",
+      "信任并入选购：无认证但有检测时"
+    ]
+  },
+  "compliance": {
+    "bannedClaims": [
+      "最强",
+      "第一",
+      "永不卡顿",
+      "100% 兼容",
+      "零延迟",
+      "绝对安全"
+    ],
+    "forbiddenWithoutEvidence": [
+      "防水",
+      "续航",
+      "快充",
+      "3C",
+      "CE",
+      "FCC",
+      "兼容",
+      "降噪"
+    ],
+    "requiredDisclaimers": [
+      "实际续航/功率受使用环境影响",
+      "兼容性以官方列表为准"
+    ],
+    "platformNotes": [
+      "3C 类目需展示型号/认证信息（如平台要求）",
+      "不得虚标参数或伪造跑分"
+    ],
+    "aiLabelRequired": true
+  },
+  "copyTone": {
+    "tone": "理性、参数、体验",
+    "voice": [
+      "先参数后体验",
+      "用测试条件说话",
+      "不堆术语"
+    ],
+    "do": [
+      "写清型号/兼容/接口",
+      "给使用场景",
+      "说明限制"
+    ],
+    "dont": [
+      "虚标参数",
+      "承诺 100% 兼容",
+      "编造认证"
+    ],
+    "headlineStyle": "参数/场景 + 结果，中文 ≤12 字",
+    "bulletStyle": "一条一个参数/体验点，每条 ≤8 字"
+  },
+  "fewShots": [
+    {
+      "id": "digital-fs-001",
+      "product": "65W 氮化镓充电器",
+      "inputSummary": "2C1A，PD3.0，兼容 iPhone/Android/Switch，65W，120 g，有 3C，无防水。",
+      "expectedDecisionPath": [
+        "parameter_compat",
+        "experience",
+        "warranty",
+        "price"
+      ],
+      "expectedDetailRoles": [
+        "hero",
+        "specs",
+        "benefits",
+        "parameters",
+        "structure",
+        "scenarios",
+        "guidance",
+        "compare",
+        "delivery",
+        "faq"
+      ],
+      "notes": "重点接口/兼容/功率；不写防水；不写“100% 兼容”；对比只做同系列功率。"
+    }
+  ]
+}

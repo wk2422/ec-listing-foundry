@@ -1,0 +1,36 @@
+{
+  "name": "ec-listing-foundry",
+  "version": "0.1.0",
+  "private": true,
+  "description": "套图工坊（ListingFoundry）· 电商主图与详情页工作台：品类包、模板、平台规则与生成计划",
+  "scripts": {
+    "data:validate": "python3 scripts/validate_data.py",
+    "data:manifest": "python3 scripts/validate_data.py --write-manifest",
+    "data:check-all": "python3 scripts/resolve_plan.py --check-all",
+    "dev": "tsx server/index.ts",
+    "start": "tsx server/index.ts",
+    "db:generate": "prisma generate",
+    "db:validate": "prisma validate",
+    "db:push": "prisma db push",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:seed:dry": "tsx prisma/seed.ts --dry-run",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "ai:check": "python3 scripts/ai_integration_check.py"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.0",
+    "zod": "^3.24.1",
+    "dotenv": "^16.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "prisma": "^6.19.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

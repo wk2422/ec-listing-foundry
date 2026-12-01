@@ -1,0 +1,66 @@
+{
+  "$schema": "../schemas/platform-rule.schema.json",
+  "key": "amazon",
+  "name": "Amazon",
+  "version": "2026-11",
+  "status": "active",
+  "mainImages": {
+    "minCount": 7,
+    "maxCount": 9,
+    "ratio": [
+      "1:1"
+    ],
+    "minSize": 2000,
+    "whiteBgIndex": 1,
+    "whiteBgRequired": true,
+    "productFill": [
+      0.85,
+      0.85
+    ],
+    "textAllowedOnMain": true,
+    "textAllowedOnFirst": false,
+    "preferredSlotOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "allowedOptionalSlots": [
+      "size",
+      "compare",
+      "package",
+      "function"
+    ]
+  },
+  "detail": {
+    "width": 1000,
+    "ratio": [
+      "1:1"
+    ],
+    "maxModules": 12,
+    "longImage": false
+  },
+  "copy": {
+    "headlineMax": 12,
+    "subheadMax": 12,
+    "bulletMax": 8,
+    "bannedWords": [
+      "best",
+      "No.1",
+      "top",
+      "100%",
+      "guaranteed",
+      "free",
+      "cure",
+      "FDA approved"
+    ]
+  },
+  "notes": [
+    "首图必须纯白 RGB(255,255,255)，产品占 85%，无文字/道具/logo/水印",
+    "副图可做信息图，但不得出现虚假认证、价格、促销或竞品对比",
+    "主图至少 2000 px，1:1；A+ 首期不做",
+    "Listing 标题上限 200 字符，图片内标题仍按 12 字/3–6 词控制",
+    "平台规则版本化；生成前展示“按 Amazon v2026-11 规则生成”"
+  ]
+}

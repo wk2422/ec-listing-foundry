@@ -1,0 +1,450 @@
+{
+  "$schema": "../schemas/template.schema.json",
+  "meta": {
+    "id": "tpl_universal_v1",
+    "name": "通用电商套图模板",
+    "version": "1.0.0",
+    "categoryKey": "generic",
+    "platformKeys": [],
+    "locale": "zh-CN",
+    "status": "active",
+    "description": "定义统一的阶段提示词、5 个主图核心位、8 个可选位、16 个详情角色与默认配方。品类差异由 CategoryPack 注入，本模板不绑定单一品类。"
+  },
+  "slots": [
+    {
+      "key": "main.white",
+      "role": "packshot",
+      "name": "白底图",
+      "required": true,
+      "order": 1,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 0,
+        "subheadMax": 0,
+        "bulletCount": 0,
+        "bulletMax": 0,
+        "labelMax": 0
+      }
+    },
+    {
+      "key": "main.angle45",
+      "role": "angle45",
+      "name": "45° 展示图",
+      "required": true,
+      "order": 2,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 6,
+        "subheadMax": 0,
+        "bulletCount": 0,
+        "bulletMax": 0,
+        "labelMax": 6
+      }
+    },
+    {
+      "key": "main.selling",
+      "role": "selling_point",
+      "name": "卖点图",
+      "required": true,
+      "order": 3,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 2,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "main.detail",
+      "role": "detail",
+      "name": "细节特写图",
+      "required": true,
+      "order": 4,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 2,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "main.scene",
+      "role": "scene",
+      "name": "适用场景图",
+      "required": true,
+      "order": 5,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 4,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "main.second_selling",
+      "role": "second_selling_point",
+      "name": "第二卖点图（可选）",
+      "required": false,
+      "order": 6,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 2,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "main.function",
+      "role": "function",
+      "name": "功能/使用说明图（可选）",
+      "required": false,
+      "order": 7,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 3,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "main.size",
+      "role": "size",
+      "name": "尺寸/容量图（可选）",
+      "required": false,
+      "order": 8,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 3,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "main.package",
+      "role": "package",
+      "name": "包装/开箱图（可选）",
+      "required": false,
+      "order": 9,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 3,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "main.compare",
+      "role": "compare",
+      "name": "对比图（可选）",
+      "required": false,
+      "order": 10,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 3,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "main.steps",
+      "role": "steps",
+      "name": "使用步骤图（可选）",
+      "required": false,
+      "order": 11,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 8,
+        "bulletCount": 4,
+        "bulletMax": 6,
+        "labelMax": 6
+      }
+    },
+    {
+      "key": "main.model",
+      "role": "model",
+      "name": "模特/上身穿搭图（可选）",
+      "required": false,
+      "order": 12,
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 2,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "main.parameters",
+      "role": "parameters",
+      "name": "参数/结构图（可选）",
+      "required": false,
+      "order": 13,
+      "defaultRatio": "1:1",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 3,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    }
+  ],
+  "modules": [
+    {
+      "key": "detail.hero",
+      "role": "hero",
+      "tier": "core",
+      "name": "首屏",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 16,
+        "bulletCount": 3,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.specs",
+      "role": "specs",
+      "tier": "core",
+      "name": "规格",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 0,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.benefits",
+      "role": "benefits",
+      "tier": "core",
+      "name": "卖点",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 4,
+        "bulletMax": 10,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.parameters",
+      "role": "parameters",
+      "tier": "core",
+      "name": "参数/成分",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 0,
+        "bulletMax": 12,
+        "labelMax": 10
+      }
+    },
+    {
+      "key": "detail.structure",
+      "role": "structure",
+      "tier": "core",
+      "name": "结构/工艺",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 4,
+        "bulletMax": 10,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.scenarios",
+      "role": "scenarios",
+      "tier": "core",
+      "name": "场景",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 3,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.guidance",
+      "role": "guidance",
+      "tier": "core",
+      "name": "选购/适用",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 4,
+        "bulletMax": 12,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.service",
+      "role": "service",
+      "tier": "conditional",
+      "name": "定制/服务",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 4,
+        "bulletMax": 10,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.trust",
+      "role": "trust",
+      "tier": "conditional",
+      "name": "信任",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 3,
+        "bulletMax": 10,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.delivery",
+      "role": "delivery",
+      "tier": "conditional",
+      "name": "交付",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 3,
+        "bulletMax": 10,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.compare",
+      "role": "compare",
+      "tier": "optional",
+      "name": "对比",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 3,
+        "bulletMax": 10,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.package",
+      "role": "package",
+      "tier": "core",
+      "name": "包装",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 4,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.faq",
+      "role": "faq",
+      "tier": "optional",
+      "name": "FAQ",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 4,
+        "bulletMax": 16,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.brand",
+      "role": "brand",
+      "tier": "optional",
+      "name": "品牌/产地",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 16,
+        "bulletCount": 3,
+        "bulletMax": 12,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.care",
+      "role": "care",
+      "tier": "optional",
+      "name": "保养/清洁",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 4,
+        "bulletMax": 10,
+        "labelMax": 8
+      }
+    },
+    {
+      "key": "detail.accessories",
+      "role": "accessories",
+      "tier": "optional",
+      "name": "配件/搭配",
+      "defaultRatio": "3:4",
+      "copyBudget": {
+        "headlineMax": 12,
+        "subheadMax": 12,
+        "bulletCount": 4,
+        "bulletMax": 8,
+        "labelMax": 8
+      }
+    }
+  ],
+  "guards": [
+    "5 个核心图位不可删除：packshot / angle45 / detail / selling_point / scene",
+    "白底图不得出现文字、标签、道具、logo、水印；45° 图最多 1 个 ≤6 字角标",
+    "卖点图、第二卖点图、功能图不得讲同一个点",
+    "7 个核心详情角色不可删除：hero / specs / benefits / parameters / structure / scenarios / guidance",
+    "服务/信任无真实证据必须跳过；交付默认启用但可关闭",
+    "详情屏数必须在 8–12，且符合品类 detailRecipe 的 minScreens–maxScreens",
+    "价格未提供时，CopyDoc/PromptDoc 不得出现 ¥、元、折扣、原价等价格词",
+    "认证、产地、功效、材质未提供时，不得出现在文案或画面中",
+    "主图比例仅 1:1/3:4/2:3/9:16；详情比例仅 1:1/2:3/3:4/9:16",
+    "同一套共享 globalStyleToken，禁止每张图换一种光影/色温",
+    "AI 生成内容需按平台要求标注；导出包保留 promptHash 与生成记录",
+    "策略与提示词中的图位必须来自本次计划，卖点必须来自用户选中范围，否则拒绝生成"
+  ]
+}

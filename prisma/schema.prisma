@@ -1,0 +1,549 @@
+// 电商套图生成工具 · Prisma Schema
+// 目标：PostgreSQL 16+ / Prisma 6.x
+// 设计要点：
+// 1. 模板、品类包、平台规则全部版本化，生成任务只引用具体版本；
+// 2. StrategyDoc / PromptDoc / CopyDoc 分离，支持只改文案或只重生图；
+// 3. GenerationItem 记录 promptHash/seed/cost，任何一张图可复现；
+// 4. 所有删除优先软删除或归档，避免历史任务引用断裂。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum AssetKind {
+  ORIGINAL
+  GENERATED
+  COMPOSITE
+  EXPORT
+  REFERENCE
+}
+
+enum ProductStatus {
+  DRAFT
+  ANALYZING
+  READY
+  GENERATING
+  COMPLETED
+  FAILED
+  ARCHIVED
+}
+
+enum PackStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum TemplateStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum RuleStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum SuiteStatus {
+  DRAFT
+  READY
+  GENERATING
+  COMPLETED
+  FAILED
+  ARCHIVED
+}
+
+enum PlanKind {
+  MAIN
+  DETAIL
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+  CANCELED
+}
+
+enum ItemStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  SKIPPED
+  CANCELED
+}
+
+enum FeedbackAction {
+  ACCEPT
+  REJECT
+  REGENERATE
+}
+
+// ---------------------------------------------------------------------------
+// 应用配置（模型配置加密存储）
+// ---------------------------------------------------------------------------
+
+model AppConfig {
+  key            String   @id
+  valueEncrypted String
+  updatedAt      DateTime @updatedAt
+
+  @@map("app_configs")
+}
+
+// ---------------------------------------------------------------------------
+// 用户与资产
+// ---------------------------------------------------------------------------
+
+model User {
+  id        String   @id @default(cuid())
+  email     String?  @unique
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  templates Template[]
+  suites    Suite[]
+  feedbacks Feedback[]
+
+  @@map("users")
+}
+
+model Asset {
+  id         String    @id @default(cuid())
+  kind       AssetKind
+  storageKey String    @unique
+  mime       String
+  width      Int?
+  height     Int?
+  sha256     String?
+  metaJson   Json?
+  createdAt  DateTime  @default(now())
+
+  productImages   ProductImage[]
+  generationItems GenerationItem[]
+
+  @@index([sha256])
+  @@index([kind, createdAt])
+  @@map("assets")
+}
+
+// ---------------------------------------------------------------------------
+// 商品与事实
+// ---------------------------------------------------------------------------
+
+model Product {
+  id          String        @id @default(cuid())
+  name        String
+  brand       String?
+  categoryKey String?
+  platformKey String?
+  language    String        @default("zh-CN")
+  priceText   String?
+  promoText   String?
+  audience    String?
+  rawInput    Json?
+  status      ProductStatus @default(DRAFT)
+  deletedAt   DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  images         ProductImage[]
+  sellingPoints  SellingPoint[]
+  suites         Suite[]
+
+  @@index([categoryKey, status])
+  @@index([platformKey])
+  @@map("products")
+}
+
+model ProductImage {
+  id         String   @id @default(cuid())
+  productId  String
+  assetId    String
+  role       String   @default("gallery") // main / detail / reference / packaging / model
+  sort       Int      @default(0)
+  visionJson Json?
+  createdAt  DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  asset   Asset   @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@index([productId, sort])
+  @@map("product_images")
+}
+
+model SellingPoint {
+  id          String   @id @default(cuid())
+  productId   String
+  text        String
+  dimension   String
+  evidenceIds String[] @default([])
+  source      String   @default("ai") // ai / user / image
+  confidence  Float?
+  risk        String?  // none / no_evidence / compliance / conflict
+  selected    Boolean  @default(false)
+  sort        Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, selected, sort])
+  @@map("selling_points")
+}
+
+// ---------------------------------------------------------------------------
+// 版本化配置：品类包 / 平台规则 / 模板
+// ---------------------------------------------------------------------------
+
+model CategoryPack {
+  id           String     @id @default(cuid())
+  key          String
+  name         String
+  parentKey    String?
+  configJson   Json
+  version      String
+  status       PackStatus @default(DRAFT)
+  maturity     String?    // deep / standard
+  publishedAt  DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  suites Suite[]
+
+  @@unique([key, version])
+  @@index([key, status])
+  @@map("category_packs")
+}
+
+model PlatformRule {
+  id          String      @id @default(cuid())
+  key         String
+  name        String
+  configJson  Json
+  version     String
+  status      RuleStatus     @default(ACTIVE)
+  publishedAt DateTime?
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  suites Suite[]
+
+  @@unique([key, version])
+  @@index([key, status])
+  @@map("platform_rules")
+}
+
+model Template {
+  id               String         @id @default(cuid())
+  ownerId          String?
+  name             String
+  categoryKey      String
+  platformKeys     String[]       @default([])
+  status           TemplateStatus @default(DRAFT)
+  currentVersionId String?        @unique
+  deletedAt        DateTime?
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  owner          User?            @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  currentVersion TemplateVersion?  @relation("TemplateCurrentVersion", fields: [currentVersionId], references: [id], onDelete: SetNull)
+  versions       TemplateVersion[] @relation("TemplateVersions")
+
+  @@index([ownerId, status])
+  @@index([categoryKey])
+  @@map("templates")
+}
+
+model TemplateVersion {
+  id          String   @id @default(cuid())
+  templateId  String
+  version     String
+  configJson  Json
+  changelog   String?
+  createdAt   DateTime @default(now())
+
+  template   Template    @relation("TemplateVersions", fields: [templateId], references: [id], onDelete: Cascade)
+  currentFor Template?   @relation("TemplateCurrentVersion")
+
+  suites          Suite[]
+  promptDocs      PromptDoc[]
+
+  @@unique([templateId, version])
+  @@map("template_versions")
+}
+
+// ---------------------------------------------------------------------------
+// 生成套图与策略
+// ---------------------------------------------------------------------------
+
+model Suite {
+  id                String      @id @default(cuid())
+  productId         String
+  templateVersionId String
+  categoryPackId    String
+  platformRuleId    String
+  ownerId           String?
+  name              String
+  styleJson         Json?
+  /** 一次生成的完整快照：输入摘要、模型、策略、画面内容、最终提示词与校验结果。 */
+  snapshotJson      Json?
+  seed              BigInt?
+  status            SuiteStatus @default(DRAFT)
+  deletedAt         DateTime?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
+
+  product         Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  templateVersion TemplateVersion @relation(fields: [templateVersionId], references: [id], onDelete: Restrict)
+  categoryPack    CategoryPack    @relation(fields: [categoryPackId], references: [id], onDelete: Restrict)
+  platformRule    PlatformRule    @relation(fields: [platformRuleId], references: [id], onDelete: Restrict)
+  owner           User?           @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+
+  plans           Plan[]
+  promptDocs      PromptDoc[]
+  copyDocs        CopyDoc[]
+  marketingCopy   MarketingCopy?
+  jobs            GenerationJob[]
+  generationItems GenerationItem[]
+  exportPackages  ExportPackage[]
+
+  @@index([productId, status])
+  @@index([templateVersionId])
+  @@index([categoryPackId])
+  @@index([platformRuleId])
+  @@map("suites")
+}
+
+model Plan {
+  id            String   @id @default(cuid())
+  suiteId       String
+  kind          PlanKind
+  version       Int      @default(1)
+  strategyJson  Json
+  recipeJson    Json?
+  slotOrderJson Json?
+  model         String?
+  createdAt     DateTime @default(now())
+
+  suite Suite @relation(fields: [suiteId], references: [id], onDelete: Cascade)
+
+  @@unique([suiteId, kind, version])
+  @@map("plans")
+}
+
+model PromptDoc {
+  id                String   @id @default(cuid())
+  suiteId           String
+  unitKey           String   // main.white / detail.hero ...
+  role              String
+  tier              String   // core / conditional / optional
+  kind              PlanKind
+  prompt            String
+  negativePrompt    String?
+  paramsJson        Json?
+  referencePlanJson Json?
+  copyAnchorsJson   Json?
+  templateVersionId String
+  compilerVersion   String
+  promptHash        String
+  createdAt         DateTime @default(now())
+
+  suite           Suite           @relation(fields: [suiteId], references: [id], onDelete: Cascade)
+  templateVersion TemplateVersion @relation(fields: [templateVersionId], references: [id], onDelete: Restrict)
+  generationItems GenerationItem[]
+
+  @@index([suiteId, unitKey])
+  @@index([promptHash])
+  @@map("prompt_docs")
+}
+
+model CopyDoc {
+  id          String   @id @default(cuid())
+  suiteId     String
+  unitKey     String
+  role        String
+  version     Int      @default(1)
+  headline    String?
+  subhead     String?
+  bulletsJson Json?
+  cta         String?
+  priceText   String?
+  layoutJson  Json?
+  qaJson      Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  suite Suite @relation(fields: [suiteId], references: [id], onDelete: Cascade)
+
+  @@unique([suiteId, unitKey, version])
+  @@index([suiteId, role])
+  @@map("copy_docs")
+}
+
+model MarketingCopy {
+  id               String   @id @default(cuid())
+  suiteId          String   @unique
+  title            String
+  shortDescription String?
+  bulletsJson      Json
+  detailIntro      String?
+  keywordsJson     Json?
+  promo            String?
+  tone             String?
+  complianceJson   Json?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  suite Suite @relation(fields: [suiteId], references: [id], onDelete: Cascade)
+
+  @@map("marketing_copies")
+}
+
+// ---------------------------------------------------------------------------
+// 生成任务与成本
+// ---------------------------------------------------------------------------
+
+model GenerationJob {
+  id            String    @id @default(cuid())
+  suiteId       String
+  status        JobStatus @default(QUEUED)
+  total         Int       @default(0)
+  done          Int       @default(0)
+  failed        Int       @default(0)
+  costEstimate  Decimal?  @db.Decimal(12, 4)
+  provider      String?
+  createdAt     DateTime  @default(now())
+  startedAt     DateTime?
+  finishedAt    DateTime?
+
+  suite    Suite            @relation(fields: [suiteId], references: [id], onDelete: Cascade)
+  items    GenerationItem[]
+  events   JobEvent[]
+  ledgers  CostLedger[]
+
+  @@index([suiteId, status])
+  @@map("generation_jobs")
+}
+
+model GenerationItem {
+  id           String     @id @default(cuid())
+  jobId        String
+  suiteId      String
+  unitKey      String
+  role         String
+  tier         String
+  status       ItemStatus @default(QUEUED)
+  attempts     Int        @default(0)
+  model        String?
+  seed         BigInt?
+  promptDocId  String?
+  promptHash   String?
+  assetId      String?
+  errorCode    String?
+  errorMessage String?
+  cost         Decimal?   @db.Decimal(12, 4)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  job       GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  suite     Suite         @relation(fields: [suiteId], references: [id], onDelete: Cascade)
+  promptDoc PromptDoc?    @relation(fields: [promptDocId], references: [id], onDelete: SetNull)
+  asset     Asset?        @relation(fields: [assetId], references: [id], onDelete: SetNull)
+
+  events   JobEvent[]
+  ledgers  CostLedger[]
+  feedback Feedback[]
+
+  @@unique([jobId, unitKey])
+  @@index([suiteId, status])
+  @@index([role])
+  @@index([promptHash])
+  @@map("generation_items")
+}
+
+model JobEvent {
+  id        String   @id @default(cuid())
+  jobId     String
+  itemId    String?
+  level     String   @default("info")
+  type      String
+  message   String
+  metaJson  Json?
+  createdAt DateTime @default(now())
+
+  job  GenerationJob  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  item GenerationItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
+
+  @@index([jobId, createdAt])
+  @@index([itemId])
+  @@map("job_events")
+}
+
+model ExportPackage {
+  id            String   @id @default(cuid())
+  suiteId       String
+  platform      String
+  format        String
+  assetIdsJson  Json
+  manifestJson  Json
+  storageKey    String   @unique
+  createdAt     DateTime @default(now())
+
+  suite Suite @relation(fields: [suiteId], references: [id], onDelete: Cascade)
+
+  @@index([suiteId, platform])
+  @@map("export_packages")
+}
+
+model CostLedger {
+  id           String   @id @default(cuid())
+  jobId        String?
+  itemId       String?
+  provider     String
+  model        String
+  taskType     String   // text / vision / image / render / qa
+  inputTokens  Int?
+  outputTokens Int?
+  imageCount   Int?
+  amount       Decimal  @db.Decimal(12, 4)
+  createdAt    DateTime @default(now())
+
+  job  GenerationJob?  @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  item GenerationItem? @relation(fields: [itemId], references: [id], onDelete: SetNull)
+
+  @@index([jobId])
+  @@index([createdAt])
+  @@map("cost_ledger")
+}
+
+model Feedback {
+  id        String         @id @default(cuid())
+  itemId    String
+  userId    String?
+  action    FeedbackAction
+  reason    String?
+  note      String?
+  createdAt DateTime       @default(now())
+
+  item GenerationItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  user User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([itemId, action])
+  @@index([createdAt])
+  @@map("feedback")
+}

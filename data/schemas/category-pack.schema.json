@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://listingfoundry.local/schemas/category-pack.schema.json",
+  "title": "CategoryPack",
+  "description": "品类知识包：购买决策路径、卖点维度、图位策略、详情配方、合规与文案语气。不含事实字段、固定候选库和固定视觉规范。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "key",
+    "name",
+    "version",
+    "status",
+    "maturity",
+    "aliases",
+    "decisionPath",
+    "sellingDimensions",
+    "mainSlotPolicy",
+    "detailRecipe",
+    "compliance",
+    "copyTone"
+  ],
+  "properties": {
+    "$schema": { "type": "string" },
+    "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "name": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "status": { "enum": ["draft", "active", "archived"] },
+    "maturity": { "enum": ["deep", "standard"] },
+    "parentKey": { "type": ["string", "null"] },
+    "description": { "type": "string" },
+    "aliases": {
+      "type": "array",
+      "minItems": 3,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "decisionPath": {
+      "type": "array",
+      "minItems": 3,
+      "items": { "$ref": "#/$defs/decisionStep" }
+    },
+    "sellingDimensions": {
+      "type": "array",
+      "minItems": 5,
+      "items": { "$ref": "#/$defs/dimension" }
+    },
+    "subOverrides": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/subOverride" }
+    },
+    "mainSlotPolicy": { "$ref": "#/$defs/mainSlotPolicy" },
+    "detailRecipe": { "$ref": "#/$defs/detailRecipe" },
+    "compliance": { "$ref": "#/$defs/compliance" },
+    "copyTone": { "$ref": "#/$defs/copyTone" },
+    "fewShots": {
+      "type": "array",
+      "items": { "type": "object" }
+    }
+  },
+  "$defs": {
+    "slotRole": {
+      "enum": [
+        "packshot",
+        "angle45",
+        "detail",
+        "selling_point",
+        "scene",
+        "second_selling_point",
+        "function",
+        "size",
+        "package",
+        "compare",
+        "steps",
+        "model",
+        "parameters"
+      ]
+    },
+    "moduleRole": {
+      "enum": [
+        "hero",
+        "specs",
+        "benefits",
+        "parameters",
+        "structure",
+        "scenarios",
+        "guidance",
+        "service",
+        "trust",
+        "delivery",
+        "compare",
+        "package",
+        "faq",
+        "brand",
+        "care",
+        "accessories"
+      ]
+    },
+    "decisionStep": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step", "key", "question", "weight"],
+      "properties": {
+        "step": { "type": "integer", "minimum": 1 },
+        "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "question": { "type": "string", "minLength": 4 },
+        "weight": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "signals": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "dimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "name", "question", "priority", "evidenceHints"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "name": { "type": "string", "minLength": 1 },
+        "question": { "type": "string", "minLength": 4 },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 9 },
+        "evidenceHints": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "description": { "type": "string" }
+      }
+    },
+    "conditionalRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "enableWhen"],
+      "properties": {
+        "role": { "$ref": "#/$defs/moduleRole" },
+        "enableWhen": { "type": "string", "minLength": 4 },
+        "defaultOn": { "type": "boolean" },
+        "evidenceRequired": { "type": "boolean" },
+        "fallbackRole": { "$ref": "#/$defs/moduleRole" }
+      }
+    },
+    "detailRecipe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["core", "conditional", "optional", "defaultOrder", "minScreens", "maxScreens"],
+      "properties": {
+        "core": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/moduleRole" }
+        },
+        "conditional": { "type": "array", "items": { "$ref": "#/$defs/conditionalRule" } },
+        "optional": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/moduleRole" }
+        },
+        "defaultOrder": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 12,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/moduleRole" }
+        },
+        "minScreens": { "type": "integer", "minimum": 8, "maximum": 8 },
+        "maxScreens": { "type": "integer", "minimum": 8, "maximum": 12 },
+        "mergeRules": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "mainSlotPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["core", "optional", "defaultOrder"],
+      "properties": {
+        "core": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/slotRole" }
+        },
+        "optional": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/slotRole" }
+        },
+        "defaultOrder": {
+          "type": "array",
+          "minItems": 5,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/slotRole" }
+        },
+        "platformHints": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/slotRole" }
+          }
+        },
+        "maxCorePlusOptional": { "type": "integer", "minimum": 5, "maximum": 10 }
+      }
+    },
+    "compliance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bannedClaims", "forbiddenWithoutEvidence", "requiredDisclaimers", "platformNotes", "aiLabelRequired"],
+      "properties": {
+        "bannedClaims": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "forbiddenWithoutEvidence": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "requiredDisclaimers": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "platformNotes": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "aiLabelRequired": { "type": "boolean" }
+      }
+    },
+    "copyTone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tone", "voice", "do", "dont", "headlineStyle", "bulletStyle"],
+      "properties": {
+        "tone": { "type": "string", "minLength": 1 },
+        "voice": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "do": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "dont": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "headlineStyle": { "type": "string", "minLength": 1 },
+        "bulletStyle": { "type": "string", "minLength": 1 }
+      }
+    },
+    "subOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subCategory"],
+      "properties": {
+        "subCategory": { "type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$" },
+        "name": { "type": "string", "minLength": 1 },
+        "aliases": { "type": "array", "items": { "type": "string" } },
+        "sellingDimensions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/dimension" }
+        },
+        "detailRecipe": { "$ref": "#/$defs/detailRecipe" },
+        "compliance": { "$ref": "#/$defs/compliance" }
+      }
+    }
+  }
+}

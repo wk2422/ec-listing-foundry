@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>套图工坊 · ListingFoundry · 电商主图与详情页工作台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23f97316'/%3E%3Ctext x='16' y='23' font-family='PingFang SC,Microsoft YaHei,sans-serif' font-size='17' font-weight='700' fill='white' text-anchor='middle'%3E套%3C/text%3E%3C/svg%3E">
+<script>
+(function () {
+  try {
+    var saved = JSON.parse(
+      localStorage.getItem('listingfoundry-settings-v1')
+      || localStorage.getItem('suitecraft-settings-v1')
+      || localStorage.getItem('tuxu-settings-v1')
+      || localStorage.getItem('ecom-suite-settings-v1')
+      || '{}'
+    );
+    var mode = saved.theme || 'auto';
+    var hour = Number(new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Shanghai', hour: '2-digit', hourCycle: 'h23',
+    }).format(new Date()));
+    var dark = mode === 'dark' || (mode === 'auto' && (hour < 7 || hour >= 19));
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.documentElement.dataset.themePreference = mode;
+  } catch (error) {
+    document.documentElement.dataset.theme = 'light';
+    document.documentElement.dataset.themePreference = 'auto';
+  }
+})();
+</script>
+<link rel="stylesheet" href="/styles.css?v=22">
+</head>
+<body>
+<div class="global-progress" id="globalProgress" aria-hidden="true">
+  <div class="global-progress-bar"></div>
+  <span class="global-progress-text" id="globalProgressText">处理中…</span>
+</div>
+<div class="app">
+
+  <!-- ═══ TOP BAR ═══ -->
+  <header class="topbar">
+    <div class="logo" title="套图工坊 · ListingFoundry · 电商主图与详情页工作台"><div class="logo-mark">套</div>套图工坊</div>
+    <span class="sp"></span>
+    <span class="top-clock" id="topClock">—</span>
+    <button class="topbar-btn topbar-btn-danger" data-action="restart" title="重启本地服务并刷新页面">重启系统</button>
+    <button class="topbar-btn topbar-icon-btn" data-action="toggle-theme" title="切换主题" aria-label="切换主题"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+    <button class="topbar-btn" data-action="history">历史记录</button>
+    <button class="topbar-btn" data-action="settings">系统设置</button>
+  </header>
+
+  <!-- ═══ BODY ═══ -->
+  <div class="body">
+
+    <!-- LEFT：流程 + 批次 + 规则 -->
+    <aside class="col side">
+      <div class="col-h"><div class="step-no" id="stepNo">1</div><h3>步骤</h3><span class="sp"></span><span class="mock-pill" title="Mock 模式 · 不调用模型">MOCK</span></div>
+      <div class="col-body">
+        <nav id="steps" class="steps" aria-label="流程步骤"></nav>
+        <div class="side-bottom mobile-collapse">
+          <div class="side-block">
+            <div class="sec-label">平台规则 <a class="ctx-help" href="/help.html?v=2" target="_blank" rel="noopener">详情 ↗</a></div>
+          </div>
+          <div class="side-block side-copyright">
+            <div class="sec-label">版权信息</div>
+            <p class="copyright-line">© 2026 套图工坊 · ListingFoundry</p>
+            <p class="copyright-sub">本地工作台 · 数据与密钥仅保存在本机</p>
+          </div>
+          <a class="side-doc-link" href="/help.html?v=2" target="_blank" rel="noopener">帮助文档 <span>↗</span></a>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER：内容区 -->
+    <main class="col center" id="stage" aria-live="polite">
+      <div class="stage-loading">正在读取品类与平台规则…</div>
+    </main>
+
+  </div>
+
+  <!-- ═══ DRAWER ═══ -->
+  <div class="overlay" id="overlay"></div>
+  <div class="drawer" id="drawer">
+    <div class="dw-h">
+      <span class="dw-ico">▤</span>
+      <span>
+        <span class="t" id="dwTitle">图位</span><br>
+        <span class="s" id="dwSub">套 A</span>
+      </span>
+      <button class="dw-close" id="dwClose" data-action="close-drawer">✕</button>
+    </div>
+    <div class="dw-body" id="dwBody"></div>
+    <div class="dw-foot">
+      <button class="btn" data-action="close-drawer">关闭</button>
+    </div>
+  </div>
+
+  <!-- ═══ PROMPT MODAL ═══ -->
+  <div class="prompt-modal-overlay" id="promptOverlay">
+    <div class="prompt-modal" role="dialog" aria-modal="true" aria-labelledby="pmTitle">
+      <div class="pm-h">
+        <span class="pm-ico">▤</span>
+        <span class="pm-title-wrap">
+          <span class="pm-t" id="pmTitle">图位提示词</span>
+          <span class="pm-s" id="pmSub">套 A</span>
+        </span>
+        <button class="dw-close" data-action="close-prompt-modal" aria-label="关闭">✕</button>
+      </div>
+      <div class="pm-body" id="pmBody"></div>
+      <div class="pm-foot">
+        <span>提示词修改后即时生效，仅影响后续生成</span>
+        <button class="btn btn-primary" data-action="close-prompt-modal">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ THEME PALETTE MODAL ═══ -->
+  <div class="prompt-modal-overlay" id="paletteOverlay">
+    <div class="prompt-modal palette-modal" role="dialog" aria-modal="true" aria-labelledby="paletteTitle">
+      <div class="pm-h">
+        <span class="pm-ico">◐</span>
+        <span class="pm-title-wrap">
+          <span class="pm-t" id="paletteTitle">编辑主题配色</span>
+          <span class="pm-s">所有图位共用同一套颜色；恢复默认只恢复 AI 初次给出的方案</span>
+        </span>
+        <button class="dw-close" data-action="close-palette" aria-label="关闭">✕</button>
+      </div>
+      <div class="pm-body" id="paletteBody"></div>
+      <div class="pm-foot">
+        <button class="btn btn-sm" data-action="reset-palette">恢复默认方案</button>
+        <span class="action-group">
+          <button class="btn btn-sm" data-action="add-palette">+ 添加颜色</button>
+          <button class="btn btn-sm btn-primary" data-action="save-palette">保存配色</button>
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ COMPOSE EDITOR MODAL ═══ -->
+  <div class="compose-modal-overlay" id="composeOverlay">
+    <div class="compose-modal" role="dialog" aria-modal="true" aria-labelledby="composeTitle">
+      <div class="pm-h">
+        <span class="pm-ico">T</span>
+        <span class="pm-title-wrap">
+          <span class="pm-t" id="composeTitle">合成文案层</span>
+          <span class="pm-s" id="composeSub">底图无文字，文字/表格/遮罩单独成层</span>
+        </span>
+        <button class="dw-close" data-action="close-compose" aria-label="关闭">✕</button>
+      </div>
+      <div class="compose-workspace" id="composeBody"></div>
+      <div class="compose-foot">
+        <span>拖动元素移动位置；合成只叠加文案层，不会重新生成底图</span>
+        <span class="compose-foot-actions">
+          <button class="btn btn-sm" data-action="compose-reset">恢复默认排版</button>
+          <button class="btn btn-sm" data-action="close-compose">取消</button>
+          <button class="btn btn-sm btn-primary" data-action="compose-save">合成到图片</button>
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ CONFIRM MODAL ═══ -->
+  <div class="prompt-modal-overlay" id="confirmOverlay">
+    <div class="prompt-modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="pm-h">
+        <span class="pm-ico" id="confirmIcon">!</span>
+        <span class="pm-title-wrap">
+          <span class="pm-t" id="confirmTitle">新建商品</span>
+          <span class="pm-s" id="confirmSub"></span>
+        </span>
+        <button class="dw-close" data-action="close-confirm" aria-label="关闭">✕</button>
+      </div>
+      <div class="pm-body" id="confirmBody"></div>
+      <div class="pm-foot" id="confirmFoot"></div>
+    </div>
+  </div>
+
+  <!-- ═══ SETTINGS MODAL ═══ -->
+  <div class="settings-modal-overlay" id="settingsOverlay">
+    <div class="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="pm-h">
+        <span class="pm-ico">⚙</span>
+        <span class="pm-title-wrap">
+          <span class="pm-t" id="settingsTitle">系统设置</span>
+          <span class="pm-s">界面偏好保存在本机；模型与密钥优先写入数据库</span>
+        </span>
+        <button class="dw-close" data-action="close-settings" aria-label="关闭">✕</button>
+      </div>
+      <div class="settings-body" id="settingsBody"></div>
+      <div class="settings-foot">
+        <span>设置会自动保存</span>
+        <button class="btn btn-primary" data-action="close-settings">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ IMAGE LIGHTBOX ═══ -->
+  <div class="image-lightbox" id="imageLightbox">
+    <button class="lightbox-close" data-action="close-lightbox" aria-label="关闭">✕</button>
+    <img id="lightboxImage" alt="生成图片预览">
+  </div>
+
+  <!-- ═══ TOAST ═══ -->
+  <div class="toast" id="toast"><span class="toast-ok">✓</span><span id="toastTxt"></span></div>
+
+</div>
+<script type="module" src="/app.js?v=22"></script>
+</body>
+</html>

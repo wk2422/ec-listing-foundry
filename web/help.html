@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>帮助 · 平台规则与版本 · 套图工坊 ListingFoundry</title>
+<style>
+:root{
+  --bg:#f4f5f7; --panel:#fff; --line:#e5e7eb; --line2:#eef0f3;
+  --tx:#111827; --tx2:#6b7280; --tx3:#9ca3af;
+  --brand:#f97316; --brand-dark:#ea580c; --violet:#7c3aed; --violet-soft:#f5f3ff;
+  --blue:#2563eb; --blue-soft:#eff6ff;
+  --ok:#10b981; --ok-soft:#ecfdf5; --warn:#f59e0b; --warn-soft:#fffbeb;
+  --r:12px; --r-s:8px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--tx);font-size:13px;line-height:1.55;-webkit-font-smoothing:antialiased}
+.topbar{display:flex;align-items:center;gap:12px;padding:0 22px;height:56px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:10}
+.logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:15px;white-space:nowrap}
+.logo-mark{width:26px;height:26px;border-radius:7px;background:linear-gradient(135deg,#f97316,#fbbf24);color:#fff;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;flex-shrink:0}
+.sp{flex:1}
+.btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);font-weight:600;font-size:12.5px;cursor:pointer;text-decoration:none;color:var(--tx)}
+.btn-primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn-primary:hover{background:var(--brand-dark);border-color:var(--brand-dark);color:#fff}
+.wrap{max-width:1000px;margin:0 auto;padding:24px 22px 80px}
+h1{font-size:20px;margin-bottom:6px}
+.lead{color:var(--tx2);font-size:12.5px;margin-bottom:22px;line-height:1.7}
+.sec{display:flex;align-items:center;gap:8px;margin:26px 0 12px;font-size:12px;font-weight:700;color:var(--tx3);letter-spacing:.06em}
+.sec::after{content:"";flex:1;height:1px;background:var(--line2)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;margin-bottom:12px}
+.card h3{margin-bottom:10px;font-size:14px}
+.card p{font-size:12px;color:var(--tx2);line-height:1.7}
+.rows{display:grid;gap:8px}
+.row{display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px;align-items:start}
+.k{font-size:11px;font-weight:600;color:var(--tx3);letter-spacing:.03em;padding-top:1px}
+.v{font-size:12px;color:var(--tx);line-height:1.6}
+.tags{display:flex;flex-wrap:wrap;gap:5px}
+.tag{font-size:10px;padding:2px 7px;border-radius:4px;border:1px solid var(--line);background:#fafafa;color:var(--tx2)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px}
+.grid .card{margin-bottom:0}
+.note{padding:9px 11px;border:1px solid #fde68a;background:var(--warn-soft);border-radius:var(--r-s);font-size:11.5px;color:#92400e;margin-top:10px;line-height:1.65}
+.pill{display:inline-block;font-size:10px;font-weight:700;padding:1px 6px;border-radius:4px}
+.pill-hard{background:var(--violet-soft);color:var(--violet)}
+.pill-soft{background:var(--ok-soft);color:#047857}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line2);text-align:left;vertical-align:top}
+th{font-size:11px;color:var(--tx3);font-weight:600;width:160px}
+td code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11px}
+.empty{padding:40px;text-align:center;color:var(--tx3)}
+.author-card{display:flex;align-items:center;gap:14px;padding:14px 16px;margin-bottom:20px;
+  background:linear-gradient(135deg,#fff7ed,#fff);border:1px solid var(--line);border-radius:var(--r);
+  text-decoration:none;color:inherit;transition:border-color .15s,box-shadow .15s}
+.author-card:hover{border-color:var(--brand);box-shadow:0 6px 18px rgba(249,115,22,.10)}
+.author-avatar{position:relative;width:48px;height:48px;border-radius:50%;overflow:hidden;flex-shrink:0;
+  background:linear-gradient(135deg,#f97316,#fbbf24);display:flex;align-items:center;justify-content:center;
+  color:#fff;font-weight:800;font-size:18px;font-style:normal}
+.author-avatar i{font-style:normal}
+.author-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.author-meta{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.author-meta b{font-size:14px}
+.author-meta span{font-size:11.5px;color:var(--tx3)}
+.author-link{font-size:11.5px;font-weight:600;color:var(--brand);white-space:nowrap}
+.steps .card h3{font-size:13px}
+.steps .card h3 span{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;color:var(--brand);margin-right:6px}
+@media (max-width:640px){
+  .row{grid-template-columns:1fr;gap:2px}
+  .author-link{display:none}
+}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="logo"><div class="logo-mark">套</div>套图工坊 · 帮助中心</div>
+  <span class="sp"></span>
+  <a class="btn btn-primary" href="/">← 返回工作台</a>
+</div>
+<div class="wrap">
+
+  <a class="author-card" href="https://github.com/w2422" target="_blank" rel="noopener">
+    <span class="author-avatar">
+      <i>W</i>
+      <img src="https://avatars.githubusercontent.com/u/124541012?v=4" alt="w2422 的 GitHub 头像" loading="lazy" onerror="this.remove()">
+    </span>
+    <span class="author-meta">
+      <b>w2422</b>
+      <span>作者 · 套图工坊</span>
+    </span>
+    <span class="author-link">github.com/w2422 ↗</span>
+  </a>
+
+  <h1>平台规则与版本说明</h1>
+  <p class="lead">套图工坊（ListingFoundry）· 电商主图与详情页工作台：把商品图、卖点与平台规则，编译成一套可上架的主图、详情页与营销文案。本页汇总当前生效的平台规则、版本链、生成流程与文案模式。</p>
+
+  <div class="sec">生成流程（6 步）</div>
+  <div class="grid steps">
+    <div class="card"><h3><span>01</span>商品信息</h3><p>上传商品图，AI 识图写可编辑的商品描述；品类与目标平台决定后续规则。</p></div>
+    <div class="card"><h3><span>02</span>确认卖点</h3><p>基于描述与图片生成 6–8 条候选，最多选 6 条并排序，作为图内文案与营销文案的依据。</p></div>
+    <div class="card"><h3><span>03</span>视觉风格</h3><p>AI 给出主题、背景、色板、光线、材质、构图、负向清单与全图统一约束；可修改或重新生成。</p></div>
+    <div class="card"><h3><span>04</span>图位确认</h3><p>主图与详情分开管理，勾选参与提示词生成的图位；这里也可以开关「文案是否参与生图流程」。</p></div>
+    <div class="card"><h3><span>05</span>提示词确认</h3><p>只为参与图位编译固定格式提示词；逐条勾选本轮出图范围，可单张重写或重新生成提示词。</p></div>
+    <div class="card"><h3><span>06</span>生成结果</h3><p>营销文案按类别展示；支持单张重生、下载；导出 ZIP 含全部成图与营销文案。</p></div>
+  </div>
+
+  <div class="sec">就绪检查（Generation Gate）</div>
+  <div class="card">
+    <div class="rows">
+      <div class="row"><span class="k"><span class="pill pill-hard">硬门槛</span></span>
+        <span class="v">≥1 张商品图 · 商品名非空 · 品类已确认 · 平台已选择 · 至少 1 条卖点 · 模板版本已选定 · 价格为空或已勾选「不使用价格」。</span></div>
+      <div class="row"><span class="k"><span class="pill pill-soft">软提示</span></span>
+        <span class="v">部分卖点没有图片佐证 / 图片不足 3 张 / 未提供价格——不阻塞生成，但提示词会使用有限参考，或只作为表达方向。</span></div>
+    </div>
+  </div>
+
+  <div class="sec">文案与生图模式</div>
+  <div class="grid">
+    <div class="card">
+      <h3>仅底图 · overlay（默认）</h3>
+      <p>提示词只描述商品、场景、光线与构图，不写文字。文字、表格、标签由确定性渲染层合成；结果页可以用 <b>T</b> 编辑文案层。</p>
+    </div>
+    <div class="card">
+      <h3>文案入图 · baked</h3>
+      <p>提示词写入标题、副标题、卖点、价格与合规话术，由模型直接生成带字图片；白底图仍保持无字抠图。结果页不提供文案层编辑。</p>
+    </div>
+  </div>
+  <div class="note">文案层与营销文案统一经过平台禁用词与品类禁用宣称改写；价格只在用户提供时进入文案。切换文案模式会让提示词过期，需要重新生成。</div>
+
+  <div class="sec">平台规则<span id="platformCount">（加载中）</span></div>
+  <div class="grid" id="platforms"><div class="empty">加载中…</div></div>
+
+  <div class="sec">版本链</div>
+  <div class="card">
+    <table id="versions"></table>
+  </div>
+
+  <div class="sec">导出与文件</div>
+  <div class="card">
+    <div class="rows">
+      <div class="row"><span class="k">整套导出</span><span class="v">ZIP 包含全部已生成成图、<code>营销文案.md</code> 与 <code>manifest.json</code>（商品名、图位、类型、提示词快照）。</span></div>
+      <div class="row"><span class="k">单张下载</span><span class="v">卡片右上角 <b>↓</b> 下载单张；<b>↻</b> 只重画该图位，不重跑整批。</span></div>
+      <div class="row"><span class="k">历史记录</span><span class="v">已落盘的生成任务保留在「历史记录」，导出与新建商品都不会删除历史文件。</span></div>
+    </div>
+  </div>
+
+</div>
+
+<script type="module">
+function esc(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+const platformsEl = document.querySelector('#platforms');
+const versionsEl = document.querySelector('#versions');
+const countEl = document.querySelector('#platformCount');
+
+function platformCard(p) {
+  const main = p.mainImages ?? {};
+  const detail = p.detail ?? {};
+  const copy = p.copy ?? {};
+  const ratios = Array.isArray(main.ratio) ? main.ratio.join(' / ') : '—';
+  const detailRatios = Array.isArray(detail.ratio) ? detail.ratio.join(' / ') : '—';
+  const banned = Array.isArray(copy.bannedWords) ? copy.bannedWords : [];
+  const notes = Array.isArray(p.notes) ? p.notes : [];
+  return `
+    <div class="card">
+      <h3>${esc(p.name)} <span class="tag">${esc(p.key)} · v${esc(p.version)}</span></h3>
+      <div class="rows">
+        <div class="row"><span class="k">主图</span><span class="v">${main.minCount}–${main.maxCount} 张 · ${esc(ratios)} · ≥${main.minSize}px</span></div>
+        <div class="row"><span class="k">白底</span><span class="v">${main.whiteBgRequired ? `固定第 ${main.whiteBgIndex ?? 1} 张 · 纯白` : '不强制白底位'}</span></div>
+        <div class="row"><span class="k">主图文字</span><span class="v">${main.textAllowedOnMain ? '允许' : '不允许'}${main.textAllowedOnFirst ? '（含首图）' : '（首图除外）'}</span></div>
+        <div class="row"><span class="k">详情</span><span class="v">宽 ${detail.width}px · ${esc(detailRatios)} · ≤${detail.maxModules} 屏</span></div>
+        <div class="row"><span class="k">文案上限</span><span class="v">标题 ≤${copy.headlineMax} 字 · 副标题 ≤${copy.subheadMax} 字 · 短卖点 ≤${copy.bulletMax} 字</span></div>
+        <div class="row"><span class="k">禁词</span><span class="v"><span class="tags">${banned.map((w) => `<span class="tag">${esc(w)}</span>`).join('') || '—'}</span></span></div>
+        <div class="row"><span class="k">说明</span><span class="v">${notes.map((n) => esc(n)).join('；') || '—'}</span></div>
+      </div>
+    </div>
+  `;
+}
+
+try {
+  const catalog = await (await fetch('/api/catalog')).json();
+  const platforms = catalog.platforms ?? [];
+  const categories = catalog.categories ?? [];
+  const runtime = catalog.runtime ?? {};
+  countEl.textContent = `（${platforms.length} 个）`;
+  platformsEl.innerHTML = platforms.map(platformCard).join('') || '<div class="empty">暂无平台规则</div>';
+
+  const rows = [];
+  rows.push(`<tr><th>目录版本</th><td><code>${esc(catalog.manifestVersion ?? '—')}</code> · 生成于 ${esc(catalog.generatedAt ?? '—')}</td></tr>`);
+  rows.push(`<tr><th>模板</th><td><code>${esc(catalog.template?.id)}</code> · ${esc(catalog.template?.name)} · v${esc(catalog.template?.version)}</td></tr>`);
+  rows.push(`<tr><th>品类（${categories.length}）</th><td>${categories.map((c) => `<code>${esc(c.key)}</code> ${esc(c.name)} v${esc(c.version)}`).join(' · ')}</td></tr>`);
+  rows.push(`<tr><th>平台规则（${platforms.length}）</th><td>${platforms.map((p) => `<code>${esc(p.key)}</code> v${esc(p.version)}`).join(' · ')}</td></tr>`);
+  rows.push(`<tr><th>生图范围</th><td>${runtime.production ? '生产环境 · 全部图位' : `开发环境 · 主图前 ${runtime.maxMain} 张 / 详情前 ${runtime.maxDetail} 屏（可在系统设置调整，全量则不限）`}</td></tr>`);
+  versionsEl.innerHTML = rows.join('');
+} catch (error) {
+  countEl.textContent = '';
+  platformsEl.innerHTML = `<div class="empty">加载失败：${esc(error.message)}</div>`;
+}
+</script>
+</body>
+</html>

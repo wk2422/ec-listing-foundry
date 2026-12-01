@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://listingfoundry.local/schemas/platform-rule.schema.json",
+  "title": "PlatformRule",
+  "description": "平台硬规则：主图数量/比例/白底位、详情规格、文案上限与禁用词。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["key", "name", "version", "status", "mainImages", "detail", "copy", "notes"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "name": { "type": "string", "minLength": 1 },
+    "version": { "type": "string", "pattern": "^\\d{4}-\\d{2}$" },
+    "status": { "enum": ["draft", "active", "archived"] },
+    "mainImages": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "minCount",
+        "maxCount",
+        "ratio",
+        "minSize",
+        "whiteBgRequired",
+        "textAllowedOnMain",
+        "textAllowedOnFirst"
+      ],
+      "properties": {
+        "minCount": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "maxCount": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "ratio": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^\\d+:\\d+$" }
+        },
+        "minSize": { "type": "integer", "minimum": 500 },
+        "whiteBgIndex": { "type": "integer", "minimum": 1, "maximum": 12 },
+        "whiteBgRequired": { "type": "boolean" },
+        "productFill": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+        },
+        "textAllowedOnMain": { "type": "boolean" },
+        "textAllowedOnFirst": { "type": "boolean" },
+        "preferredSlotOrder": {
+          "type": "array",
+          "minItems": 5,
+          "items": { "$ref": "#/$defs/SlotRole" }
+        },
+        "allowedOptionalSlots": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SlotRole" }
+        }
+      }
+    },
+    "detail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width", "ratio", "maxModules", "longImage"],
+      "properties": {
+        "width": { "type": "integer", "minimum": 600 },
+        "ratio": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^\\d+:\\d+$" }
+        },
+        "maxModules": { "type": "integer", "minimum": 8, "maximum": 20 },
+        "longImage": { "type": "boolean" }
+      }
+    },
+    "copy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["headlineMax", "subheadMax", "bulletMax", "bannedWords"],
+      "properties": {
+        "headlineMax": { "type": "integer", "minimum": 4 },
+        "subheadMax": { "type": "integer", "minimum": 4 },
+        "bulletMax": { "type": "integer", "minimum": 4 },
+        "bannedWords": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string" }
+    }
+  },
+  "$defs": {
+    "SlotRole": {
+      "enum": [
+        "packshot",
+        "angle45",
+        "detail",
+        "selling_point",
+        "scene",
+        "second_selling_point",
+        "function",
+        "size",
+        "package",
+        "compare",
+        "steps",
+        "model",
+        "parameters"
+      ]
+    }
+  }
+}

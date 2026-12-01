@@ -1,0 +1,67 @@
+{
+  "$schema": "../schemas/platform-rule.schema.json",
+  "key": "pdd",
+  "name": "拼多多",
+  "version": "2026-11",
+  "status": "active",
+  "mainImages": {
+    "minCount": 5,
+    "maxCount": 5,
+    "ratio": [
+      "1:1"
+    ],
+    "minSize": 750,
+    "whiteBgIndex": 1,
+    "whiteBgRequired": true,
+    "productFill": [
+      0.7,
+      0.85
+    ],
+    "textAllowedOnMain": true,
+    "textAllowedOnFirst": true,
+    "preferredSlotOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "allowedOptionalSlots": [
+      "size",
+      "package",
+      "compare",
+      "second_selling_point"
+    ]
+  },
+  "detail": {
+    "width": 750,
+    "ratio": [
+      "3:4"
+    ],
+    "maxModules": 12,
+    "longImage": true
+  },
+  "copy": {
+    "headlineMax": 12,
+    "subheadMax": 12,
+    "bulletMax": 8,
+    "bannedWords": [
+      "第一",
+      "最",
+      "顶级",
+      "绝对",
+      "100%",
+      "永久",
+      "零风险",
+      "国家级",
+      "全网最低",
+      "亏本"
+    ]
+  },
+  "notes": [
+    "白底/干净背景，首图利益点前置，量感清楚",
+    "文案直白，突出性价比/套装，但不得虚假比价",
+    "详情页按 750 宽长图输出，卖点/规格前置",
+    "平台规则版本化；生成前展示“按拼多多 v2026-11 规则生成”"
+  ]
+}

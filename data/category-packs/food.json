@@ -1,0 +1,436 @@
+{
+  "$schema": "../schemas/category-pack.schema.json",
+  "key": "food",
+  "name": "食品饮料",
+  "version": "1.0.0",
+  "status": "active",
+  "maturity": "deep",
+  "description": "休闲食品、饮品/咖啡/茶、粮油调味与礼盒。先让人想吃，再用配料、规格和场景完成购买理由；功效、产地、有机等词必须有证据。",
+  "aliases": [
+    "食品",
+    "饮料",
+    "零食",
+    "咖啡",
+    "茶",
+    "粮油",
+    "调味",
+    "礼盒",
+    "生鲜",
+    "冷冻",
+    "预制菜",
+    "坚果",
+    "烘焙"
+  ],
+  "decisionPath": [
+    {
+      "step": 1,
+      "key": "appetite",
+      "question": "看着想吃吗？",
+      "weight": 0.3,
+      "signals": [
+        "包装",
+        "色泽",
+        "质地",
+        "场景",
+        "份量"
+      ]
+    },
+    {
+      "step": 2,
+      "key": "ingredient_health",
+      "question": "配料和健康是否放心？",
+      "weight": 0.3,
+      "signals": [
+        "配料表",
+        "糖/盐/脂",
+        "过敏原",
+        "产地",
+        "检测"
+      ]
+    },
+    {
+      "step": 3,
+      "key": "price_spec",
+      "question": "规格和价格是否划算？",
+      "weight": 0.2,
+      "signals": [
+        "净含量",
+        "单价",
+        "独立包装",
+        "保质期"
+      ]
+    },
+    {
+      "step": 4,
+      "key": "gift_convenience",
+      "question": "送礼/囤货/携带是否合适？",
+      "weight": 0.2,
+      "signals": [
+        "礼盒",
+        "便携",
+        "冲泡/开袋",
+        "储存"
+      ]
+    }
+  ],
+  "sellingDimensions": [
+    {
+      "key": "taste",
+      "name": "口感/风味",
+      "question": "好吃在哪里？",
+      "priority": 1,
+      "evidenceHints": [
+        "试吃描述",
+        "质地特写",
+        "风味轮",
+        "配料"
+      ],
+      "description": "用具体风味和口感词，不用“超级好吃”。"
+    },
+    {
+      "key": "ingredient",
+      "name": "原料/配料",
+      "question": "原料是否真实、干净？",
+      "priority": 2,
+      "evidenceHints": [
+        "配料表",
+        "原料产地",
+        "检测报告"
+      ],
+      "description": "配料表是唯一能支撑“干净”的证据。"
+    },
+    {
+      "key": "craft",
+      "name": "工艺",
+      "question": "工艺是否带来差异？",
+      "priority": 3,
+      "evidenceHints": [
+        "工艺说明",
+        "生产流程",
+        "工厂实拍"
+      ],
+      "description": "工艺要能解释口感或保鲜差异。"
+    },
+    {
+      "key": "health",
+      "name": "健康/营养",
+      "question": "是否更符合健康需求？",
+      "priority": 4,
+      "evidenceHints": [
+        "营养成分表",
+        "低糖/低钠数据",
+        "认证"
+      ],
+      "description": "不能承诺降糖、减肥、治疗等功效。"
+    },
+    {
+      "key": "convenience",
+      "name": "便捷/场景",
+      "question": "吃起来/带起来是否方便？",
+      "priority": 5,
+      "evidenceHints": [
+        "独立包装",
+        "冲泡步骤",
+        "储存条件"
+      ],
+      "description": "场景要真实，不能把办公室场景套到所有食品。"
+    },
+    {
+      "key": "gift",
+      "name": "礼赠",
+      "question": "送人是否体面？",
+      "priority": 6,
+      "evidenceHints": [
+        "礼盒实拍",
+        "包装清单",
+        "节日信息"
+      ],
+      "description": "礼盒信息必须真实，不能脑补礼袋/贺卡。"
+    }
+  ],
+  "subOverrides": [
+    {
+      "subCategory": "food.fresh",
+      "name": "生鲜/冷冻",
+      "aliases": [
+        "生鲜",
+        "冷冻",
+        "冷藏",
+        "水果",
+        "海鲜",
+        "肉类",
+        "预制菜"
+      ],
+      "sellingDimensions": [
+        {
+          "key": "freshness",
+          "name": "新鲜度",
+          "question": "到货还新不新鲜？",
+          "priority": 1,
+          "evidenceHints": [
+            "采摘/捕捞时间",
+            "冷链记录",
+            "到货状态"
+          ],
+          "description": "新鲜度必须用时间/温度证据，不用“新鲜直达”。"
+        },
+        {
+          "key": "cold_chain",
+          "name": "冷链保障",
+          "question": "运输过程会不会坏？",
+          "priority": 2,
+          "evidenceHints": [
+            "冷链方式",
+            "包装",
+            "时效"
+          ],
+          "description": "冷链方案要真实，不能承诺“全程不断冷”除非可验证。"
+        }
+      ],
+      "compliance": {
+        "bannedClaims": [
+          "现摘现发",
+          "绝对新鲜",
+          "全程不断冷",
+          "野生"
+        ],
+        "forbiddenWithoutEvidence": [
+          "有机",
+          "地理标志",
+          "进口",
+          "野生",
+          "无农残"
+        ],
+        "requiredDisclaimers": [
+          "生鲜到货请及时冷藏/冷冻",
+          "图片为烹饪示意，以实物为准"
+        ],
+        "platformNotes": [
+          "生鲜详情需明确发货时效、冷链方式和售后边界"
+        ],
+        "aiLabelRequired": true
+      }
+    }
+  ],
+  "mainSlotPolicy": {
+    "core": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "optional": [
+      "package",
+      "size",
+      "steps",
+      "second_selling_point"
+    ],
+    "defaultOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "platformHints": {
+      "taobao": [
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene",
+        "packshot"
+      ],
+      "jd": [
+        "packshot",
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene"
+      ],
+      "pdd": [
+        "packshot",
+        "selling_point",
+        "angle45",
+        "detail",
+        "scene"
+      ],
+      "douyin": [
+        "scene",
+        "selling_point",
+        "angle45",
+        "detail",
+        "packshot"
+      ],
+      "1688": [
+        "packshot",
+        "selling_point",
+        "scene",
+        "detail",
+        "angle45"
+      ],
+      "amazon": [
+        "packshot",
+        "angle45",
+        "detail",
+        "scene",
+        "selling_point"
+      ]
+    },
+    "maxCorePlusOptional": 8
+  },
+  "detailRecipe": {
+    "core": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package"
+    ],
+    "conditional": [
+      {
+        "role": "trust",
+        "enableWhen": "有真实检测报告、生产许可、产地或工厂证明",
+        "defaultOn": false,
+        "evidenceRequired": true,
+        "fallbackRole": "guidance"
+      },
+      {
+        "role": "delivery",
+        "enableWhen": "包装、保鲜、物流或售后影响购买",
+        "defaultOn": true,
+        "evidenceRequired": false,
+        "fallbackRole": "guidance"
+      }
+    ],
+    "optional": [
+      "brand",
+      "faq"
+    ],
+    "defaultOrder": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package",
+      "trust",
+      "delivery"
+    ],
+    "minScreens": 8,
+    "maxScreens": 11,
+    "mergeRules": [
+      "包装并入交付：包装说明较少时，包装并入交付屏",
+      "品牌并入首屏：品牌故事短时，品牌信息并入首屏",
+      "FAQ 并入选购：问题少于 3 条时，FAQ 并入选购屏",
+      "信任并入交付：无检测但包装/批次可证明时，信任并入交付屏"
+    ]
+  },
+  "compliance": {
+    "bannedClaims": [
+      "最好吃",
+      "第一品牌",
+      "治疗",
+      "降血糖",
+      "抗癌",
+      "减肥",
+      "绝对安全",
+      "现摘现发"
+    ],
+    "forbiddenWithoutEvidence": [
+      "有机",
+      "零添加",
+      "无糖",
+      "低GI",
+      "地理标志",
+      "绿色食品",
+      "非转基因",
+      "进口",
+      "野生",
+      "无农残"
+    ],
+    "requiredDisclaimers": [
+      "图片为食用示意，产品以实物为准",
+      "过敏原以包装标识为准"
+    ],
+    "platformNotes": [
+      "食品类目需展示 SC 生产许可信息（如平台要求）",
+      "不得暗示保健/治疗功效",
+      "生鲜需明确冷链与售后边界"
+    ],
+    "aiLabelRequired": true
+  },
+  "copyTone": {
+    "tone": "有食欲、生活化、利益直白",
+    "voice": [
+      "先感官后理性",
+      "用具体风味/口感词",
+      "场景化但不煽情"
+    ],
+    "do": [
+      "写清原料、口感、规格",
+      "用真实食用场景",
+      "给出储存/食用建议"
+    ],
+    "dont": [
+      "用“最好吃/第一”",
+      "承诺健康功效",
+      "编造产地/有机"
+    ],
+    "headlineStyle": "口感/场景 + 具体利益，中文 ≤12 字",
+    "bulletStyle": "一条一个感官或事实点，每条 ≤8 字"
+  },
+  "fewShots": [
+    {
+      "id": "food-fs-001",
+      "product": "云南挂耳咖啡礼盒",
+      "inputSummary": "中深烘焙，坚果/黑巧风味，10 g × 10 包，保质期 12 个月，有 SC 和第三方检测，无有机认证。",
+      "expectedDecisionPath": [
+        "appetite",
+        "ingredient_health",
+        "price_spec",
+        "gift_convenience"
+      ],
+      "expectedDetailRoles": [
+        "hero",
+        "specs",
+        "benefits",
+        "parameters",
+        "structure",
+        "scenarios",
+        "guidance",
+        "trust",
+        "delivery",
+        "package"
+      ],
+      "notes": "无有机认证，不得写“有机”；礼盒可出包装屏；信任屏只写 SC/检测，不写产地神话。"
+    },
+    {
+      "id": "food-fs-002",
+      "product": "冷冻蓝莓",
+      "inputSummary": "产地云南，-18°C 冷冻，净含量 500 g，保质期 18 个月，冷链发货，无有机认证。",
+      "expectedDecisionPath": [
+        "appetite",
+        "ingredient_health",
+        "price_spec",
+        "gift_convenience"
+      ],
+      "expectedDetailRoles": [
+        "hero",
+        "specs",
+        "benefits",
+        "parameters",
+        "structure",
+        "scenarios",
+        "guidance",
+        "delivery"
+      ],
+      "notes": "走 food.fresh 子类覆盖：冷链/保鲜期是核心；无有机认证不写有机；不承诺“现摘”。"
+    }
+  ]
+}

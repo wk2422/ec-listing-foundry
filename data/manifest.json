@@ -1,0 +1,316 @@
+{
+  "version": "1.0.0",
+  "generatedAt": "2026-12-01T02:13:05.849194+00:00",
+  "categoryPacks": [
+    {
+      "key": "apparel",
+      "name": "服饰鞋包",
+      "version": "1.0.0",
+      "status": "active",
+      "maturity": "deep",
+      "file": "category-packs/apparel.json",
+      "sha256": "b0aa9218e8a589a60f8f0231ed93ee0b90cefd1cdab3df49dccf00069c653a84",
+      "defaultDetailOrder": [
+        "hero",
+        "specs",
+        "benefits",
+        "scenarios",
+        "structure",
+        "parameters",
+        "guidance",
+        "package",
+        "accessories",
+        "care",
+        "delivery"
+      ],
+      "screenRange": [
+        8,
+        11
+      ]
+    },
+    {
+      "key": "beauty",
+      "name": "美妆个护",
+      "version": "1.0.0",
+      "status": "active",
+      "maturity": "standard",
+      "file": "category-packs/beauty.json",
+      "sha256": "074ef79008c39791b6bd7d169ba316940079665e8aabd83f5477c11e6fea4a0c",
+      "defaultDetailOrder": [
+        "hero",
+        "specs",
+        "benefits",
+        "scenarios",
+        "structure",
+        "parameters",
+        "guidance",
+        "package",
+        "trust",
+        "delivery",
+        "faq"
+      ],
+      "screenRange": [
+        8,
+        12
+      ]
+    },
+    {
+      "key": "digital",
+      "name": "3C 数码/小家电",
+      "version": "1.0.0",
+      "status": "active",
+      "maturity": "standard",
+      "file": "category-packs/digital.json",
+      "sha256": "28acdea79fb9bcb0054a845171d92fe83c79af062490223f1ddc680b10b0bad6",
+      "defaultDetailOrder": [
+        "hero",
+        "specs",
+        "benefits",
+        "scenarios",
+        "structure",
+        "parameters",
+        "guidance",
+        "package",
+        "compare",
+        "delivery",
+        "faq"
+      ],
+      "screenRange": [
+        8,
+        12
+      ]
+    },
+    {
+      "key": "food",
+      "name": "食品饮料",
+      "version": "1.0.0",
+      "status": "active",
+      "maturity": "deep",
+      "file": "category-packs/food.json",
+      "sha256": "71c8380aa7077af9db39444431ae18a492d54a4c8810d8952b6bdbde66cadffd",
+      "defaultDetailOrder": [
+        "hero",
+        "specs",
+        "benefits",
+        "scenarios",
+        "structure",
+        "parameters",
+        "guidance",
+        "package",
+        "trust",
+        "delivery"
+      ],
+      "screenRange": [
+        8,
+        11
+      ]
+    },
+    {
+      "key": "home",
+      "name": "家居生活",
+      "version": "1.0.0",
+      "status": "active",
+      "maturity": "deep",
+      "file": "category-packs/home.json",
+      "sha256": "077de4a918212baae77dac708e30cdee2ee0cb49a38bec1cbac8c366bf2c76e8",
+      "defaultDetailOrder": [
+        "hero",
+        "specs",
+        "benefits",
+        "scenarios",
+        "structure",
+        "parameters",
+        "guidance",
+        "package",
+        "delivery",
+        "care"
+      ],
+      "screenRange": [
+        8,
+        11
+      ]
+    },
+    {
+      "key": "industrial",
+      "name": "工业品",
+      "version": "1.0.0",
+      "status": "active",
+      "maturity": "deep",
+      "file": "category-packs/industrial.json",
+      "sha256": "7e5245f284d6af6867813985b0c3ebc6aa3ecb837c0a89d6e161d287546ed3b8",
+      "defaultDetailOrder": [
+        "hero",
+        "specs",
+        "benefits",
+        "scenarios",
+        "structure",
+        "parameters",
+        "guidance",
+        "package",
+        "compare",
+        "service"
+      ],
+      "screenRange": [
+        8,
+        10
+      ]
+    },
+    {
+      "key": "jewelry",
+      "name": "珠宝首饰/腕表",
+      "version": "1.0.0",
+      "status": "active",
+      "maturity": "standard",
+      "file": "category-packs/jewelry.json",
+      "sha256": "1860588437223373fa57b1a7a3840fb1624123db7c50c71c52c042bf0ee95d60",
+      "defaultDetailOrder": [
+        "hero",
+        "specs",
+        "benefits",
+        "scenarios",
+        "structure",
+        "parameters",
+        "guidance",
+        "package",
+        "trust",
+        "care",
+        "delivery"
+      ],
+      "screenRange": [
+        8,
+        11
+      ]
+    },
+    {
+      "key": "maternal",
+      "name": "母婴玩具",
+      "version": "1.0.0",
+      "status": "active",
+      "maturity": "standard",
+      "file": "category-packs/maternal.json",
+      "sha256": "6dba80f2eff5a96259d991ac3edb607b84df2b4e25ee96c2db705cc0950ad76f",
+      "defaultDetailOrder": [
+        "hero",
+        "specs",
+        "benefits",
+        "scenarios",
+        "structure",
+        "parameters",
+        "guidance",
+        "package",
+        "trust",
+        "delivery",
+        "faq"
+      ],
+      "screenRange": [
+        8,
+        12
+      ]
+    },
+    {
+      "key": "pet",
+      "name": "宠物用品",
+      "version": "1.0.0",
+      "status": "active",
+      "maturity": "standard",
+      "file": "category-packs/pet.json",
+      "sha256": "2faccf7b4679e4e068accd5f8cced58a9ae6049138738af8b5ed4d9b5651ccab",
+      "defaultDetailOrder": [
+        "hero",
+        "specs",
+        "benefits",
+        "scenarios",
+        "structure",
+        "parameters",
+        "guidance",
+        "package",
+        "delivery",
+        "faq"
+      ],
+      "screenRange": [
+        8,
+        12
+      ]
+    },
+    {
+      "key": "sports",
+      "name": "运动户外",
+      "version": "1.0.0",
+      "status": "active",
+      "maturity": "standard",
+      "file": "category-packs/sports.json",
+      "sha256": "ca95fbac176a01d2c617cd37a82ac6eafa3aab02889fe4c4dc58f150f020f172",
+      "defaultDetailOrder": [
+        "hero",
+        "specs",
+        "benefits",
+        "scenarios",
+        "structure",
+        "parameters",
+        "guidance",
+        "package",
+        "compare",
+        "accessories",
+        "delivery"
+      ],
+      "screenRange": [
+        8,
+        12
+      ]
+    }
+  ],
+  "templates": [
+    {
+      "id": "tpl_universal_v1",
+      "name": "通用电商套图模板",
+      "version": "1.0.0",
+      "categoryKey": "generic",
+      "file": "templates/tpl_universal_v1.json",
+      "sha256": "49bce0b543fb01d88294bfbff7d253eaa9397ffef78d6412d34025e52d8f4152"
+    }
+  ],
+  "platformRules": [
+    {
+      "key": "alibaba",
+      "name": "1688",
+      "version": "2026-11",
+      "file": "platform-rules/alibaba.json",
+      "sha256": "af0ba4a3ff7071f6a66a0424d57ccfc5ef28cd41d365ba52013816379183aebf"
+    },
+    {
+      "key": "amazon",
+      "name": "Amazon",
+      "version": "2026-11",
+      "file": "platform-rules/amazon.json",
+      "sha256": "a4044d2a53e577ae4e6b9d3169614232d4600f08aab620bfec84729b0d210a94"
+    },
+    {
+      "key": "douyin",
+      "name": "抖音小店",
+      "version": "2026-11",
+      "file": "platform-rules/douyin.json",
+      "sha256": "4d0ffed5472c7d3d456b9e5f54f88d01066d395cf636689987574f0fa2ea88d9"
+    },
+    {
+      "key": "jd",
+      "name": "京东",
+      "version": "2026-11",
+      "file": "platform-rules/jd.json",
+      "sha256": "ce63cc6784c3e888098c42c90a327981767483a2e60fe6c10f8e2c14c8a65e22"
+    },
+    {
+      "key": "pdd",
+      "name": "拼多多",
+      "version": "2026-11",
+      "file": "platform-rules/pdd.json",
+      "sha256": "8d8845d9bc4bc40448b13e4f99d7a12eef57426e60eb4ba36d008f36f1a11fc4"
+    },
+    {
+      "key": "taobao",
+      "name": "淘宝/天猫",
+      "version": "2026-11",
+      "file": "platform-rules/taobao.json",
+      "sha256": "8d4fd25a39151b3b325c049be13dac2e3c7bfed2fa0a1a5c0ac2f660440bb973"
+    }
+  ]
+}

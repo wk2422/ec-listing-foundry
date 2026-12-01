@@ -1,0 +1,336 @@
+{
+  "$schema": "../schemas/category-pack.schema.json",
+  "key": "maternal",
+  "name": "母婴玩具",
+  "version": "1.0.0",
+  "status": "active",
+  "maturity": "standard",
+  "description": "喂养洗护、童装童鞋、玩具早教、推车安全座椅。安全和适龄决定敢不敢买，材质/认证决定信任；禁止编造认证和功效。",
+  "aliases": [
+    "母婴",
+    "婴童",
+    "玩具",
+    "早教",
+    "童装",
+    "童鞋",
+    "推车",
+    "安全座椅",
+    "奶瓶",
+    "辅食"
+  ],
+  "decisionPath": [
+    {
+      "step": 1,
+      "key": "safety_age",
+      "question": "安全吗、适合这个年龄吗？",
+      "weight": 0.35,
+      "signals": [
+        "适用年龄",
+        "安全认证",
+        "结构安全"
+      ]
+    },
+    {
+      "step": 2,
+      "key": "material",
+      "question": "材质/成分是否放心？",
+      "weight": 0.3,
+      "signals": [
+        "材质",
+        "检测",
+        "清洗方式"
+      ]
+    },
+    {
+      "step": 3,
+      "key": "use_cycle",
+      "question": "能用多久、好不好用？",
+      "weight": 0.2,
+      "signals": [
+        "使用周期",
+        "玩法/用法",
+        "配件"
+      ]
+    },
+    {
+      "step": 4,
+      "key": "price",
+      "question": "价格是否合适？",
+      "weight": 0.15,
+      "signals": [
+        "单价",
+        "套装",
+        "耐用"
+      ]
+    }
+  ],
+  "sellingDimensions": [
+    {
+      "key": "safety",
+      "name": "安全",
+      "question": "有没有安全隐患？",
+      "priority": 1,
+      "evidenceHints": [
+        "认证",
+        "结构",
+        "小零件测试"
+      ],
+      "description": "用认证/结构说明，不写“绝对安全”。"
+    },
+    {
+      "key": "material",
+      "name": "材质",
+      "question": "材质是否放心？",
+      "priority": 2,
+      "evidenceHints": [
+        "材质",
+        "检测",
+        "气味"
+      ],
+      "description": "材质+检测是信任来源。"
+    },
+    {
+      "key": "age_fit",
+      "name": "适龄",
+      "question": "适合这个年龄吗？",
+      "priority": 3,
+      "evidenceHints": [
+        "适用年龄",
+        "玩法",
+        "尺寸"
+      ],
+      "description": "适龄必须真实，不能用“全年龄”。"
+    },
+    {
+      "key": "ease",
+      "name": "易用/好清洁",
+      "question": "家长用起来省不省心？",
+      "priority": 4,
+      "evidenceHints": [
+        "清洗",
+        "安装",
+        "重量"
+      ],
+      "description": "易用要落到真实操作。"
+    },
+    {
+      "key": "durability",
+      "name": "耐用",
+      "question": "孩子折腾会不会坏？",
+      "priority": 5,
+      "evidenceHints": [
+        "材质",
+        "结构",
+        "测试"
+      ],
+      "description": "耐用要有结构/测试依据。"
+    },
+    {
+      "key": "design",
+      "name": "颜值/趣味",
+      "question": "孩子会不会喜欢？",
+      "priority": 6,
+      "evidenceHints": [
+        "颜色",
+        "造型",
+        "玩法"
+      ],
+      "description": "趣味要真实，不用夸张动画感。"
+    }
+  ],
+  "mainSlotPolicy": {
+    "core": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "optional": [
+      "function",
+      "size",
+      "package",
+      "steps"
+    ],
+    "defaultOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "platformHints": {
+      "taobao": [
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene",
+        "packshot"
+      ],
+      "jd": [
+        "packshot",
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene"
+      ],
+      "pdd": [
+        "packshot",
+        "selling_point",
+        "angle45",
+        "detail",
+        "scene"
+      ],
+      "douyin": [
+        "scene",
+        "selling_point",
+        "detail",
+        "angle45",
+        "packshot"
+      ],
+      "1688": [
+        "packshot",
+        "selling_point",
+        "detail",
+        "angle45",
+        "scene"
+      ],
+      "amazon": [
+        "packshot",
+        "angle45",
+        "detail",
+        "scene",
+        "selling_point"
+      ]
+    },
+    "maxCorePlusOptional": 8
+  },
+  "detailRecipe": {
+    "core": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package"
+    ],
+    "conditional": [
+      {
+        "role": "trust",
+        "enableWhen": "有真实 3C/EN71/安全检测报告",
+        "defaultOn": false,
+        "evidenceRequired": true,
+        "fallbackRole": "guidance"
+      },
+      {
+        "role": "delivery",
+        "enableWhen": "包装/物流/售后影响购买",
+        "defaultOn": true,
+        "evidenceRequired": false,
+        "fallbackRole": "guidance"
+      }
+    ],
+    "optional": [
+      "faq",
+      "brand"
+    ],
+    "defaultOrder": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package",
+      "trust",
+      "delivery",
+      "faq"
+    ],
+    "minScreens": 8,
+    "maxScreens": 12,
+    "mergeRules": [
+      "FAQ 并入选购：问题少于 3 条时",
+      "品牌并入首屏：品牌故事短时",
+      "包装并入交付：包装说明少时",
+      "信任并入交付：无认证但有检测时"
+    ]
+  },
+  "compliance": {
+    "bannedClaims": [
+      "绝对安全",
+      "益智",
+      "促进发育",
+      "医疗级",
+      "食品级",
+      "零甲醛",
+      "全年龄"
+    ],
+    "forbiddenWithoutEvidence": [
+      "3C",
+      "CE",
+      "EN71",
+      "食品级",
+      "无甲醛",
+      "抗菌",
+      "防摔"
+    ],
+    "requiredDisclaimers": [
+      "请在成人监护下使用",
+      "小零件存在误吞风险，请按适龄使用"
+    ],
+    "platformNotes": [
+      "母婴/玩具类目需展示适龄和安全警示",
+      "不得宣称医疗/益智功效"
+    ],
+    "aiLabelRequired": true
+  },
+  "copyTone": {
+    "tone": "温柔、可信、少术语",
+    "voice": [
+      "先安全后体验",
+      "用家长能懂的话",
+      "不制造焦虑"
+    ],
+    "do": [
+      "写清适龄/材质/清洗",
+      "给使用场景",
+      "提示安全边界"
+    ],
+    "dont": [
+      "承诺益智/促进发育",
+      "编造认证",
+      "用“绝对安全”"
+    ],
+    "headlineStyle": "适龄/场景 + 安全点，中文 ≤12 字",
+    "bulletStyle": "一条一个安全/材质/使用点，每条 ≤8 字"
+  },
+  "fewShots": [
+    {
+      "id": "maternal-fs-001",
+      "product": "木质动物拼图",
+      "inputSummary": "榉木+水性漆，3 岁以上，30×30 cm，有 3C 和 EN71，无食品级认证。",
+      "expectedDecisionPath": [
+        "safety_age",
+        "material",
+        "use_cycle",
+        "price"
+      ],
+      "expectedDetailRoles": [
+        "hero",
+        "specs",
+        "benefits",
+        "parameters",
+        "structure",
+        "scenarios",
+        "guidance",
+        "trust",
+        "delivery",
+        "faq"
+      ],
+      "notes": "适龄 3+ 必须醒目；认证只写 3C/EN71；不写益智/促进发育；小零件风险提示。"
+    }
+  ]
+}

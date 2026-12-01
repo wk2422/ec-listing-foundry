@@ -1,0 +1,68 @@
+{
+  "$schema": "../schemas/platform-rule.schema.json",
+  "key": "douyin",
+  "name": "抖音小店",
+  "version": "2026-11",
+  "status": "active",
+  "mainImages": {
+    "minCount": 5,
+    "maxCount": 5,
+    "ratio": [
+      "1:1",
+      "3:4"
+    ],
+    "minSize": 800,
+    "whiteBgIndex": 1,
+    "whiteBgRequired": false,
+    "productFill": [
+      0.6,
+      0.8
+    ],
+    "textAllowedOnMain": true,
+    "textAllowedOnFirst": true,
+    "preferredSlotOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "allowedOptionalSlots": [
+      "steps",
+      "model",
+      "package",
+      "second_selling_point"
+    ]
+  },
+  "detail": {
+    "width": 750,
+    "ratio": [
+      "3:4"
+    ],
+    "maxModules": 12,
+    "longImage": true
+  },
+  "copy": {
+    "headlineMax": 12,
+    "subheadMax": 12,
+    "bulletMax": 8,
+    "bannedWords": [
+      "第一",
+      "最",
+      "顶级",
+      "绝对",
+      "100%",
+      "永久",
+      "零风险",
+      "国家级",
+      "全网最低",
+      "秒杀"
+    ]
+  },
+  "notes": [
+    "首图可用场景/生活方式，允许 1:1 或 3:4",
+    "强调真实使用与内容感，避免过度棚拍",
+    "详情页按 3:4 长图输出，场景/使用步骤可前置",
+    "平台规则版本化；生成前展示“按抖音小店 v2026-11 规则生成”"
+  ]
+}
