@@ -117,5 +117,8 @@ export function buildMenu(win: BrowserWindow, actions: MenuActions): Menu {
       ],
     },
   ];
-  return Menu.buildFromTemplate(template);
+  const menu = Menu.buildFromTemplate(template);
+  // 必须显式设为应用菜单，否则 Windows 会回退到 Electron 默认的英文 File/Edit/View。
+  Menu.setApplicationMenu(menu);
+  return menu;
 }

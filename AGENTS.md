@@ -70,7 +70,7 @@
 
 ### 9.2 SQLite
 
-- `node:sqlite` 与 SQL 只允许出现在 `src/lib/db/`；业务层只调用 repository（`persist.ts` / `app-config.ts` / `backup.ts`）。
+- `node:sqlite` 与 SQL 只允许出现在 `src/lib/db/`；业务层只调用 repository（`persist.ts` / `app-config.ts` / `backup.ts`）。Windows 7/8 32 位（Electron 22 / Node 16）没有 `node:sqlite` 时，`driver.ts` 自动回退到 `sqlite-legacy.ts` 的 `node-sqlite3-wasm` 后端；两边都必须保持同一套 repository 接口。
 - 迁移文件在 `data/db/migrations/*.sql`，运行时由 `src/lib/db/migrate.ts` 执行；迁移前 `VACUUM INTO` 备份，失败回滚，**不得静默建空库**。
 - Schema 改动流程：改 `prisma/schema.prisma` → `DATABASE_URL="file:./dev.db" pnpm prisma migrate diff ...` → 新增 `000N_*.sql`。Prisma 只做开发期建模，运行时不得 import `@prisma/client`。
 - `String[]` 用 TEXT JSON（`encodeList` / `decodeList`）；SQLite 不接受 boolean 绑定，用 0/1。
@@ -101,7 +101,7 @@
 - `tests/server-start.test.ts`、`tests/network-config.test.ts`、`tests/model-config-db.test.ts`；
 - `tests/data-dir.test.ts`、`tests/backup.test.ts`、`tests/backup-restore.test.ts`；
 - `tests/storage-space.test.ts`、`tests/job-resume.test.ts`；
-- `tests/model-check.test.ts`；
+- `tests/model-check.test.ts`、`tests/prompt-request.test.ts`；
 - `tests/conventions.test.ts` 静态检查：业务层 `process.cwd()`、`node:sqlite` 越界、`@prisma/client` 进入运行时、`PROXY_*`/`TASK_*` 越权读取。
 
 提交前：
@@ -110,5 +110,6 @@
 2. `tsc --noEmit`
 3. `tsx --test tests/*.test.ts`
 4. `python3 scripts/validate_data.py`
-5. `pnpm build:desktop`（确认 bundle 含 `node:sqlite`、不含 `better-sqlite3` / `@prisma/client`）
-6. 确认没有新增 `provider.id === ...`、`process.cwd()`、明文密钥或 SQL 越界
+5. `pnpm build:desktop`（确认 bundle 含 `node:sqlite` 与 `node-sqlite3-wasm`、不含 `better-sqlite3` / `@prisma/client`）
+6. `node scripts/build-win.mjs`（独立 Node.js ≥22.13；同时生成 Windows 10/11 x64 与 Windows 7/8 ia32 的 NSIS + 绿色 zip + SHA256SUMS）
+7. 确认没有新增 `provider.id === ...`、`process.cwd()`、明文密钥或 SQL 越界

@@ -1,0 +1,63 @@
+appId: com.listingfoundry.desktop
+productName: 套图工坊
+executableName: ListingFoundry
+artifactName: ListingFoundry-${version}-windows-win7-8-${arch}.${ext}
+copyright: Copyright © 2026 套图工坊 ListingFoundry
+
+directories:
+  output: release
+  buildResources: build
+
+# Electron 22.3.27 是最后一个支持 Windows 7 / 8 / 8.1 的大版本（内置 Node 16）。
+# 运行时没有 node:sqlite，由 src/lib/db/sqlite-legacy.ts 自动回退到 node-sqlite3-wasm。
+electronVersion: 22.3.27
+electronDist: .cache/electron-22.3.27-win32-ia32
+
+files:
+  - dist/**/*
+  - web/**/*
+  - package.json
+
+extraResources:
+  - from: build-resources/data
+    to: data
+    filter:
+      - manifest.json
+      - category-packs/**
+      - templates/**
+      - platform-rules/**
+      - schemas/**
+      - db/**
+      - README.md
+
+extraFiles:
+  - from: build/启动套图工坊.cmd
+    to: 启动套图工坊.cmd
+  - from: build/使用说明-绿色版-Win7.txt
+    to: 使用说明-绿色版.txt
+
+asar: true
+npmRebuild: false
+compression: normal
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - ia32
+    - target: zip
+      arch:
+        - ia32
+  icon: build/icon.ico
+  requestedExecutionLevel: asInvoker
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 套图工坊
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+  artifactName: ListingFoundry-${version}-windows-win7-8-${arch}.${ext}

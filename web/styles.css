@@ -283,6 +283,10 @@ select.inp{appearance:none;background-image:linear-gradient(45deg,transparent 50
 .notice{display:flex;gap:8px;padding:10px 12px;border:1px solid #fde68a;border-radius:var(--r-s);
   background:var(--warn-soft);font-size:12px;color:var(--tx2);margin-bottom:16px}
 .notice strong{color:var(--tx)}
+/* 提示词部分失败：常驻错误条，带恢复按钮，不随 toast 消失 */
+.notice.is-error{border-color:#fca5a5;background:#fef2f2;color:#991b1b;align-items:flex-start}
+.notice.is-error strong{color:#b91c1c}
+.notice.is-error>.action-group{margin-left:auto;flex-shrink:0;flex-wrap:wrap}
 .fact-table{border:1px solid var(--line);border-radius:var(--r-s);overflow:hidden;background:var(--panel)}
 .fact-row{display:grid;grid-template-columns:120px minmax(0,1fr) 150px 64px;gap:10px;align-items:center;
   padding:9px 12px;border-bottom:1px solid var(--line2)}
@@ -1031,3 +1035,43 @@ html[data-theme="dark"] .batch-bar b{color:var(--tx)}
 
 /* 恢复不含 uploads 的备份后，失效的 /uploads 图片统一显示为占位块 */
 .img-missing{display:flex;align-items:center;justify-content:center;width:100%;height:100%;min-height:44px;background:#f1f2f4;color:var(--tx3);font-size:11px;text-align:center;border-radius:inherit}
+
+/* 模型未配置时的持续提示条 */
+.model-gate{align-items:flex-start}
+.model-gate .action-group{margin-left:auto;flex-shrink:0}
+
+/* 系统设置 → 字号：只缩放主功能区正文与标题，不影响图片比例和布局结构 */
+#stage{font-size:calc(13px * var(--ui-body-scale,1))}
+#stage .step-title{font-size:calc(20px * var(--ui-title-scale,1))}
+#stage .section-title,
+#stage .bg-name,
+#stage .panel h2,
+#stage .model-block-head b,
+#stage .col-h h3,
+#stage .unit-plan-title b,
+#stage .pr-name{font-size:calc(13px * var(--ui-title-scale,1))}
+#stage .step-lede,
+#stage .notice,
+#stage .field-hint,
+#stage .context-empty,
+#stage .selling-add-hint,
+#stage .step-desc,
+#stage .summary-row,
+#stage .settings-note,
+#stage .settings-field,
+#stage .candidate-meta,
+#stage .cell-foot .nm{font-size:calc(12.5px * var(--ui-body-scale,1))}
+#stage .inp,
+#stage .candidate-text,
+#stage .prompt-edit,
+#stage .unit-plan-field textarea,
+#stage .unit-plan-field select,
+#stage .field input,
+#stage .field textarea,
+#stage .field select{font-size:calc(12.5px * var(--ui-body-scale,1))}
+#stage .spec-item .v,
+#stage .mkt-line,
+#stage .mkt-v,
+#stage .pr-prompt,
+#stage .detail-core{font-size:calc(12px * var(--ui-body-scale,1))}
+#stage .btn:not(.btn-sm){font-size:calc(12.5px * var(--ui-body-scale,1))}

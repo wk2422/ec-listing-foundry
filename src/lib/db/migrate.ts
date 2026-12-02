@@ -7,7 +7,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { SqliteConnection } from './driver.js';
 
 const BACKUP_KEEP = 5;
 
@@ -45,7 +45,7 @@ function pruneBackups(backupsDir: string): void {
 }
 
 /** 迁移前备份：VACUUM INTO 生成一致性快照，保留最近 5 份。 */
-export function backupBeforeMigrate(db: DatabaseSync, backupsDir: string): string | null {
+export function backupBeforeMigrate(db: SqliteConnection, backupsDir: string): string | null {
   mkdirSync(backupsDir, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const target = path.join(backupsDir, `db-${stamp}.db`);
@@ -58,7 +58,7 @@ export function backupBeforeMigrate(db: DatabaseSync, backupsDir: string): strin
   return target;
 }
 
-function tableCount(db: DatabaseSync): number {
+function tableCount(db: SqliteConnection): number {
   try {
     const row = db
       .prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
@@ -69,7 +69,7 @@ function tableCount(db: DatabaseSync): number {
   }
 }
 
-function quickCheck(db: DatabaseSync): void {
+function quickCheck(db: SqliteConnection): void {
   try {
     const row = db.prepare('PRAGMA quick_check').get();
     const value = row ? Object.values(row)[0] : undefined;
@@ -85,7 +85,7 @@ function quickCheck(db: DatabaseSync): void {
 /**
  * 执行待应用迁移；dir 不存在且库为空时报错（安装包损坏），不静默建空库。
  */
-export function migrate(db: DatabaseSync, dir: string, backupsDir?: string): string[] {
+export function migrate(db: SqliteConnection, dir: string, backupsDir?: string): string[] {
   const files = listMigrations(dir);
   const hasTables = tableCount(db) > 0;
   if (!files.length) {
@@ -134,7 +134,7 @@ export function migrate(db: DatabaseSync, dir: string, backupsDir?: string): str
 }
 
 /** 已应用迁移列表，用于备份 manifest / 启动自检。 */
-export function appliedMigrations(db: DatabaseSync): string[] {
+export function appliedMigrations(db: SqliteConnection): string[] {
   try {
     return db
       .prepare('SELECT id FROM _app_migrations ORDER BY id')

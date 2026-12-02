@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { FetchLike } from './http.js';
+import { checkImageEndpointConnectivity, type FetchLike } from './http.js';
 import { createProxyFetch, parseProxyUrl } from './tunnel.js';
 import type {
   ImageEnv,
@@ -83,6 +83,7 @@ export function createTaskImageClient(config: TaskImageConfig): ImageProvider {
     id: 'task',
     model: config.model,
     supportsReferenceImages: true,
+    checkConnectivity: () => checkImageEndpointConnectivity('task', baseUrl, config.apiKey, fetchImpl),
     async generate(request: ImageGenerateRequest): Promise<ImageGenerateResult> {
       const imageUrls = (request.referenceImages ?? [])
         .filter((url) => typeof url === 'string' && (url.startsWith('data:image/') || /^https?:\/\//.test(url)))

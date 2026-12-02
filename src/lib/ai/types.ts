@@ -2,7 +2,7 @@ import type { GlobalVisual } from '../compile/types.js';
 
 export type ImageRatio = '1:1' | '3:4' | '2:3' | '9:16';
 export type ImageQuality = 'low' | 'medium' | 'high';
-export type ImageProviderId = 'ark' | 'sensenova' | 'openai' | 'proxy' | 'task';
+export type ImageProviderId = 'ark' | 'sensenova' | 'openai' | 'proxy' | 'task' | 'none';
 
 export interface ImageGenerateRequest {
   prompt: string;
@@ -27,12 +27,21 @@ export interface ImageGenerateResult {
   meta: Record<string, unknown>;
 }
 
+export interface ImageConnectivityResult {
+  ok: boolean;
+  message: string;
+  status?: number;
+  latencyMs?: number;
+}
+
 export interface ImageProvider {
   readonly id: ImageProviderId;
   /** 实际使用的生图模型名，用于生成记录。 */
   readonly model?: string;
   /** 能力声明：是否接受产品锁定参考图；不声明即视为不支持。 */
   readonly supportsReferenceImages?: boolean;
+  /** 轻量连通性检查：只验证端点与 API Key，不实际生图。 */
+  checkConnectivity?(): Promise<ImageConnectivityResult>;
   generate(request: ImageGenerateRequest): Promise<ImageGenerateResult>;
 }
 

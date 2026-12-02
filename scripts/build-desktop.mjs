@@ -44,13 +44,16 @@ async function loadEsbuild() {
 
 async function buildMain(esbuild) {
   await mkdir(DIST, { recursive: true });
+  // Windows 7/8 32 位使用 Electron 22（Node 16），需要更低的目标语法；
+  // 现代 Windows 10/11 构建保持 node24，避免无谓降级。
+  const target = process.env.ECOM_BUILD_TARGET === 'node16' ? 'node16' : 'node24';
   const result = await esbuild.build({
     entryPoints: [path.join(ROOT, 'electron', 'main.ts')],
     outfile: path.join(DIST, 'main.cjs'),
     bundle: true,
     platform: 'node',
     format: 'cjs',
-    target: 'node24',
+    target,
     external: ['electron'],
     sourcemap: false,
     minify: false,
@@ -60,7 +63,20 @@ async function buildMain(esbuild) {
   if (result.errors.length) {
     throw new Error('esbuild 构建失败');
   }
-  log('dist/main.cjs 已生成');
+  log(`dist/main.cjs 已生成（target ${target}）`);
+}
+
+/**
+ * node-sqlite3-wasm 在 require 时按 __dirname 读取 .wasm；
+ * 打进 asar 后 __dirname 是 dist，所以必须把 wasm 放到 dist 旁边。
+ */
+async function copySqliteWasm() {
+  const from = path.join(ROOT, 'node_modules', 'node-sqlite3-wasm', 'dist', 'node-sqlite3-wasm.wasm');
+  if (!existsSync(from)) {
+    throw new Error('缺少 node-sqlite3-wasm.wasm，请先运行 pnpm install（Windows 7/8 兼容后端）');
+  }
+  await cp(from, path.join(DIST, 'node-sqlite3-wasm.wasm'));
+  log('node-sqlite3-wasm.wasm 已复制到 dist');
 }
 
 async function copyElectronAssets() {
@@ -122,6 +138,9 @@ async function checkBundledSqlite() {
   if (!sql.includes('node:sqlite')) {
     throw new Error('dist/main.cjs 未包含 node:sqlite（打包配置错误）');
   }
+  if (!sql.includes('node-sqlite3-wasm')) {
+    throw new Error('dist/main.cjs 未包含 node-sqlite3-wasm 兼容后端（Windows 7/8 构建错误）');
+  }
   if (/better-sqlite3|@prisma\/client/.test(sql)) {
     throw new Error('dist/main.cjs 不应包含 better-sqlite3 或 @prisma/client');
   }
@@ -133,6 +152,7 @@ async function main() {
   }
   const esbuild = await loadEsbuild();
   await buildMain(esbuild);
+  await copySqliteWasm();
   await copyElectronAssets();
   await copyResources();
   await checkBundledSqlite();

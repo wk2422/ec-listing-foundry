@@ -1,20 +1,37 @@
 /**
  * SQLite 文件级工具：备份 / 完整性校验 / 配置清空。
- * 所有 node:sqlite 调用收口在 src/lib/db/ 内。
+ * 所有 SQLite 调用收口在 src/lib/db/ 内，并通过 driver 兼容 node:sqlite 与
+ * Windows 7/8 上的 node-sqlite3-wasm 后端。
  */
 import { existsSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import path from 'node:path';
 
-// node:sqlite 支持 readOnly，但 @types/node 22.10 尚未声明该选项。
-const READ_ONLY: { readOnly: boolean } = { readOnly: true };
+import { getDatabaseFile, getDb, isDbOpen, openDatabaseFile, type SqliteConnection } from './driver.js';
 
 function quoteSqlString(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
+/**
+ * 如果目标文件就是当前打开的库，复用现有连接。
+ * Windows 7/8 的 node-sqlite3-wasm 用 `<db>.lock` 目录做文件锁，第二个连接会被
+ * SQLITE_BUSY 挡住；所以备份/读版本号必须走当前连接。
+ */
+function liveConnectionFor(file: string): SqliteConnection | null {
+  if (!isDbOpen()) return null;
+  const live = getDatabaseFile();
+  if (!live) return null;
+  return path.resolve(live) === path.resolve(file) ? getDb() : null;
+}
+
 /** VACUUM INTO 生成一致性快照；源库可以正被应用打开（WAL 下读一致性）。 */
 export function vacuumInto(sourceFile: string, targetFile: string): void {
-  const db = new DatabaseSync(sourceFile, READ_ONLY);
+  const live = liveConnectionFor(sourceFile);
+  if (live) {
+    live.exec(`VACUUM INTO ${quoteSqlString(targetFile)}`);
+    return;
+  }
+  const db = openDatabaseFile(sourceFile, { readOnly: true });
   try {
     db.exec(`VACUUM INTO ${quoteSqlString(targetFile)}`);
   } finally {
@@ -28,9 +45,9 @@ export interface IntegrityResult {
 }
 
 export function checkDatabaseIntegrity(file: string): IntegrityResult {
-  let db: DatabaseSync | null = null;
+  let db: ReturnType<typeof openDatabaseFile> | null = null;
   try {
-    db = new DatabaseSync(file, READ_ONLY);
+    db = openDatabaseFile(file, { readOnly: true });
     const row = db.prepare('PRAGMA integrity_check').get();
     const detail = row ? String(Object.values(row)[0]) : 'unknown';
     return { ok: detail === 'ok', detail };
@@ -43,7 +60,7 @@ export function checkDatabaseIntegrity(file: string): IntegrityResult {
 
 /** 清空指定副本库的 app_configs（备份中不保留密钥材料）。 */
 export function clearAppConfigsInFile(file: string): number {
-  const db = new DatabaseSync(file);
+  const db = openDatabaseFile(file);
   try {
     const result = db.prepare('DELETE FROM app_configs').run();
     return Number(result.changes ?? 0);
@@ -58,9 +75,18 @@ export function clearAppConfigsInFile(file: string): number {
  */
 export function schemaVersionOfFile(file: string): string | null {
   if (!existsSync(file)) return null;
-  let db: DatabaseSync | null = null;
+  const live = liveConnectionFor(file);
+  if (live) {
+    try {
+      const row = live.prepare('SELECT id FROM _app_migrations ORDER BY id DESC LIMIT 1').get();
+      return row ? String(row.id) : null;
+    } catch {
+      return null;
+    }
+  }
+  let db: ReturnType<typeof openDatabaseFile> | null = null;
   try {
-    db = new DatabaseSync(file, READ_ONLY);
+    db = openDatabaseFile(file, { readOnly: true });
     const row = db.prepare('SELECT id FROM _app_migrations ORDER BY id DESC LIMIT 1').get();
     return row ? String(row.id) : null;
   } catch {
@@ -72,7 +98,7 @@ export function schemaVersionOfFile(file: string): string | null {
 
 /** 备份副本内检查 app_configs 是否为空。 */
 export function countAppConfigs(file: string): number {
-  const db = new DatabaseSync(file, READ_ONLY);
+  const db = openDatabaseFile(file, { readOnly: true });
   try {
     const row = db.prepare('SELECT count(*) AS n FROM app_configs').get();
     return Number(row?.n ?? 0);

@@ -1,4 +1,5 @@
 import { createArkImageProvider } from './ark.js';
+import { createDisabledImageProvider } from './disabled.js';
 import { createOpenAIImageProvider } from './openai.js';
 import { createProxyImageProvider } from './proxy.js';
 import { createSensenovaImageProvider } from './sensenova.js';
@@ -7,6 +8,8 @@ import type { ImageEnv, ImageProvider, ImageProviderId } from './types.js';
 
 export function createProviderById(id: ImageProviderId, env: ImageEnv): ImageProvider {
   switch (id) {
+    case 'none':
+      return createDisabledImageProvider();
     case 'ark':
       return createArkImageProvider(env);
     case 'sensenova':
@@ -25,7 +28,7 @@ export function createProviderById(id: ImageProviderId, env: ImageEnv): ImagePro
 /**
  * 按环境变量解析生图提供方：
  * 显式指定 > 方舟 > 商汤 > OpenAI > 第三方中转站 > 任务式中转站。
- * 没有任何可用配置时明确报错，不提供模拟兜底。
+ * 显式 none 返回可提示的占位提供方；没有任何可用配置时明确报错，不提供模拟兜底。
  */
 export function resolveImageProvider(env: ImageEnv = process.env): ImageProvider {
   const explicit = env.ECOM_IMAGE_PROVIDER;

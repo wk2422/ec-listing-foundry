@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>帮助中心 · 套图工坊 ec-listing-foundry</title>
+<title>帮助中心 · 套图工坊 ListingFoundry</title>
 <style>
 :root{
   --bg:#f4f5f7; --panel:#fff; --line:#e5e7eb; --line2:#eef0f3;
@@ -127,7 +127,7 @@ td code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11p
     </a>
 
     <h1>项目概览</h1>
-    <p class="lead">套图工坊（ec-listing-foundry）是一个单机版电商套图工作台：把商品图、描述、卖点与平台规则，编译成一套可直接上架的主图、详情页与营销文案。所有数据与密钥只保存在本机，只有调用模型时才联网。</p>
+    <p class="lead">套图工坊（ListingFoundry）是一个单机版电商套图工作台：把商品图、描述、卖点与平台规则，编译成一套可直接上架的主图、详情页与营销文案。所有数据与密钥只保存在本机，只有调用模型时才联网。</p>
 
     <div class="sec">项目介绍</div>
     <div class="grid">
@@ -176,7 +176,8 @@ td code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11p
         <li>打开「系统设置 → 模型与密钥」。</li>
         <li>文本/识图模型用于商品描述、卖点、视觉策略、提示词内容与营销文案；生图模型用于出图。两者可以分别选择提供方。</li>
         <li>填写 Base URL、模型名与 API Key，保存后立即生效。密钥优先写入系统密钥环，无法使用时才落本地加密文件。</li>
-        <li>保存后点击「测试连通性」，会并行调用当前已保存的文本模型与生图模型各一次，确认密钥、端点与网络是否可用；修改表单后需先保存再测试。</li>
+        <li>文本模型与生图模型可以分别保存、分别测试，也可以一次保存全部；测试只针对已保存的配置。</li>
+        <li>文本测试会发一次极简对话；生图测试只请求 <code>/models</code> 验证端点与 API Key，不会实际生图。修改表单后需先保存再测试。</li>
         <li>没有模型或生成失败时，可选择「规则草稿」继续，但界面和导出会明确标注「AI 未参与」，不会伪装成 AI 生成。</li>
       </ol>
       <p class="tip">识图需要支持图片输入的多模态文本模型；只做文字生成时可选更轻量的模型。生图与文本配置互不影响，换生图模型不会清空文本配置。</p>
@@ -383,7 +384,7 @@ function showPage(name) {
   const target = pageTitles[name] ? name : 'overview';
   pages.forEach((page) => page.classList.toggle('is-active', page.dataset.page === target));
   tabs.forEach((tab) => tab.classList.toggle('is-active', tab.dataset.page === target));
-  document.title = `${pageTitles[target]} · 帮助中心 · 套图工坊 ec-listing-foundry`;
+  document.title = `${pageTitles[target]} · 帮助中心 · 套图工坊 ListingFoundry`;
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 

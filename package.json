@@ -1,9 +1,12 @@
 {
   "name": "ec-listing-foundry",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "private": true,
-  "productName": "ec-listing-foundry",
-  "description": "套图工坊（ec-listing-foundry）· 单机版电商套图工作台：Electron + 本地 HTTP 服务 + SQLite",
+  "productName": "套图工坊",
+  "author": {
+    "name": "wk2422"
+  },
+  "description": "套图工坊（ListingFoundry）· 单机版电商套图工作台：Electron + 本地 HTTP 服务 + SQLite",
   "main": "dist/main.cjs",
   "engines": {
     "node": ">=22.13.0"
@@ -16,7 +19,10 @@
     "start": "tsx server/index.ts",
     "dev:desktop": "pnpm build:desktop && electron .",
     "build:desktop": "node scripts/build-desktop.mjs",
-    "dist:win": "pnpm build:desktop && electron-builder --win --x64",
+    "dist:win": "node scripts/build-win.mjs",
+    "dist:win:modern": "node scripts/build-win.mjs --modern",
+    "dist:win:legacy": "node scripts/build-win.mjs --legacy",
+    "fetch:electron-legacy": "node scripts/fetch-electron-legacy.mjs",
     "dist:linux": "pnpm build:desktop && electron-builder --linux --x64",
     "dist:all": "pnpm build:desktop && electron-builder --win --linux --x64",
     "db:validate": "prisma validate",
@@ -35,5 +41,9 @@
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "zod": "^3.24.1"
+  },
+  "dependencies": {
+    "node-sqlite3-wasm": "^0.8.61",
+    "undici": "5.29.0"
   }
 }

@@ -163,15 +163,25 @@ export async function restoreBackup(options: RestoreOptions): Promise<RestoreRes
     }
 
     // 配置在数据库替换前用当前机器的密钥重新加密，确保换机后仍可读取。
+    let configWritten = false;
     if (portable.model) {
       const model = parseModelConfigSnapshot(portable.model);
       const encrypted = await encryptValue(JSON.stringify(model));
       await writeFile(path.join(paths.configDir, 'models.enc'), encrypted, { mode: 0o600 });
+      configWritten = true;
     }
     if (portable.network) {
       const network = parseNetworkConfigSnapshot(portable.network);
       const encrypted = await encryptValue(JSON.stringify(network));
       await writeFile(path.join(paths.configDir, 'network.enc'), encrypted, { mode: 0o600 });
+      configWritten = true;
+    }
+    // Electron 的密钥环密钥在 config/secret.bin；恢复时 config 被替换，必须把当前
+    // 进程使用的密钥落到 .secret，否则重启后新 secret.bin 无法解密刚写入的 models.enc。
+    if (configWritten && process.env.ECOM_CONFIG_SECRET) {
+      await writeFile(path.join(paths.configDir, '.secret'), process.env.ECOM_CONFIG_SECRET, {
+        mode: 0o600,
+      });
     }
 
     const stagingDb = path.join(staging, 'db', 'listingfoundry.db');

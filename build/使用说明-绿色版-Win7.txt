@@ -1,0 +1,30 @@
+套图工坊 · ListingFoundry（Windows 7 / 8 / 8.1 32 位绿色版）
+==========================================================
+
+适用系统
+--------
+- Windows 7 SP1 / Windows 8 / Windows 8.1，32 位或 64 位系统都可以运行（本包是 32 位程序）。
+- 需要系统已安装 Windows 更新：KB2999226（Universal C Runtime）和 SHA-2 代码签名支持
+  （Windows 7 若长期未更新，请先用 Windows Update 打全补丁）。
+- 不支持 Windows XP / Vista。
+
+启动方式
+--------
+1. 把整个压缩包解压到任意可写目录（不要只解压 exe）。
+2. 双击「启动套图工坊.cmd」，或直接双击 ListingFoundry.exe。
+3. 首次启动会提示配置文本模型与生图模型；也可以从「系统设置 → 备份与迁移」导入之前的备份。
+
+与 Windows 10/11 版本的区别
+---------------------------
+- 使用 Electron 22（最后一个支持 Windows 7/8 的版本），内置 Node.js 16。
+- Node 16 没有内置 SQLite，因此历史记录、模型配置和整库备份使用 WebAssembly 版 SQLite
+  （node-sqlite3-wasm）。功能与 64 位版本一致，首次打开数据库会稍慢。
+- 数据目录同样是 %LOCALAPPDATA%\ListingFoundry，可与 64 位版本共用同一份数据；
+  但不要在两个版本同时运行时互相覆盖。
+- 该版本不再接收 Chromium/Electron 安全更新，建议只在无法升级系统的机器上使用。
+
+常见问题
+--------
+- 双击没反应：确认解压完整；查看 %LOCALAPPDATA%\ListingFoundry\logs\main.log。
+- 提示缺少 api-ms-win-crt-*.dll：安装 KB2999226（Universal C Runtime）。
+- 杀毒软件拦截：把安装目录加入白名单；程序只监听 127.0.0.1 的本地端口。

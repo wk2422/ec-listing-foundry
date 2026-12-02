@@ -77,6 +77,8 @@ const state = {
   strategyEstimateSamples: 0,
   promptsLoading: false,
   promptContents: [],
+  /** 提示词生成失败或只完成一部分时的常驻提示（不随 toast 消失）。 */
+  promptError: null,
   strategyError: null,
   sellingError: null,
   ruleDraft: false,
@@ -140,11 +142,19 @@ const DEFAULT_SETTINGS = {
   maxMain: 3,
   detailScope: 'limit',
   maxDetail: 3,
+  bodyFontSize: 13,
+  titleFontSize: 20,
 };
 
 function clampSettingNumber(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.min(ALL_UNITS_LIMIT, Math.floor(parsed)) : fallback;
+}
+
+function clampFontSize(value, fallback, min, max) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(parsed)));
 }
 
 function loadSettings() {
@@ -161,10 +171,34 @@ function loadSettings() {
       maxMain: clampSettingNumber(saved.maxMain, DEFAULT_SETTINGS.maxMain),
       detailScope: saved.detailScope === 'all' ? 'all' : 'limit',
       maxDetail: clampSettingNumber(saved.maxDetail, DEFAULT_SETTINGS.maxDetail),
+      bodyFontSize: clampFontSize(saved.bodyFontSize, DEFAULT_SETTINGS.bodyFontSize, 12, 20),
+      titleFontSize: clampFontSize(saved.titleFontSize, DEFAULT_SETTINGS.titleFontSize, 16, 36),
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
+}
+
+function hasStoredScopeSettings() {
+  for (const key of [SETTINGS_KEY, ...LEGACY_SETTINGS_KEYS]) {
+    const raw = localStorage.getItem(key);
+    if (!raw) continue;
+    try {
+      const saved = JSON.parse(raw);
+      if (saved && (saved.mainScope || saved.detailScope)) return true;
+    } catch {
+      // 忽略损坏的旧设置
+    }
+  }
+  return false;
+}
+
+function applyProductionDefaults() {
+  // 只在生产环境首次启动、用户尚未保存过生图范围时给全量默认值；
+  // 用户之后选择的“部分”必须保留并在生成时生效。
+  if (!isProductionMode() || hasStoredScopeSettings()) return;
+  appSettings = { ...appSettings, mainScope: 'all', detailScope: 'all' };
+  saveSettings();
 }
 
 let appSettings = loadSettings();
@@ -322,6 +356,17 @@ function applyTheme() {
   syncThemeToggle();
 }
 
+/** 字号设置通过 CSS 变量缩放主功能区正文与标题；不影响图片比例和布局结构。 */
+function applyFontSize() {
+  const root = document.documentElement;
+  const body = clampFontSize(appSettings.bodyFontSize, DEFAULT_SETTINGS.bodyFontSize, 12, 20);
+  const title = clampFontSize(appSettings.titleFontSize, DEFAULT_SETTINGS.titleFontSize, 16, 36);
+  root.style.setProperty('--ui-body-scale', (body / DEFAULT_SETTINGS.bodyFontSize).toFixed(3));
+  root.style.setProperty('--ui-title-scale', (title / DEFAULT_SETTINGS.titleFontSize).toFixed(3));
+  const stateEl = document.querySelector('#settingsFontState');
+  if (stateEl) stateEl.textContent = `正文 ${body}px · 标题 ${title}px`;
+}
+
 function defaultCategoryKey() {
   const categories = state.catalog?.categories ?? [];
   if (categories.some((item) => item.key === appSettings.defaultCategory)) return appSettings.defaultCategory;
@@ -355,6 +400,7 @@ const IMAGE_MODEL_PROVIDERS = [
   ['sensenova', '商汤 SenseNova'],
   ['task', '第三方中转站'],
   ['openai', 'OpenAI'],
+  ['none', '不使用图片模型'],
 ];
 const LEGACY_PROVIDER_LABELS = {
   proxy: 'OpenAI 兼容中转站（旧配置）',
@@ -492,12 +538,14 @@ const TEXT_MODEL_PRESETS = {
 };
 
 function modelSourceText(group) {
+  if (group.provider === 'none') return '不使用（未配置）';
   const label = MODEL_SOURCE_LABEL[group.source] ?? '未配置';
   if (group.source === 'none') return '未配置';
   return group.hasKey ? label : `${label}（缺少 API Key）`;
 }
 
 function modelKeyNote(group) {
+  if (group.provider === 'none') return '不使用该模型，不需要 API Key';
   if (!group.hasKey) return '未配置 API Key';
   const source = group.keySource === 'saved'
     ? '已保存'
@@ -510,16 +558,30 @@ function modelProviderProfile(kind, provider) {
   return group?.profiles?.find((profile) => profile.provider === provider) ?? null;
 }
 
+function setModelProviderInputsDisabled(kind, disabled) {
+  const selectors = [
+    `[data-model-${kind}-model]`,
+    `[data-model-${kind}-base]`,
+    `[data-model-${kind}-key]`,
+    `[data-model-${kind}-reasoning]`,
+    `[data-model-${kind}-resolution]`,
+  ];
+  for (const selector of selectors) {
+    const input = document.querySelector(selector);
+    if (input) input.disabled = disabled;
+  }
+}
+
 function setModelKeyPlaceholder(kind, provider, profile) {
   const input = document.querySelector(`[data-model-${kind}-key]`);
   if (!input) return;
-  if (kind === 'text' && provider === 'none') {
+  if (provider === 'none') {
     input.disabled = true;
-    input.placeholder = '不需要 API Key';
+    input.placeholder = kind === 'text' ? '不使用文本模型，不需要 API Key' : '不使用图片模型，不需要 API Key';
     const noneNote = document.querySelector(`[data-model-key-state="${kind}"]`);
     if (noneNote) {
       noneNote.className = 'key-state';
-      noneNote.textContent = '不需要 API Key';
+      noneNote.textContent = '不使用该模型，不需要 API Key';
     }
     return;
   }
@@ -530,11 +592,9 @@ function setModelKeyPlaceholder(kind, provider, profile) {
   const note = document.querySelector(`[data-model-key-state="${kind}"]`);
   if (note) {
     note.className = `key-state ${profile?.hasKey ? 'ok' : ''}`;
-    note.textContent = kind === 'text' && provider === 'none'
-      ? '不需要 API Key'
-      : profile?.hasKey
-        ? `已配置 · ${profile.keySource === 'env' ? '来自 .env' : '已保存'}`
-        : '未配置 API Key';
+    note.textContent = profile?.hasKey
+      ? `已配置 · ${profile.keySource === 'env' ? '来自 .env' : '已保存'}`
+      : '未配置 API Key';
   }
 }
 
@@ -558,11 +618,13 @@ function renderModelTestResult() {
   const result = state.modelTestResult;
   if (!result) return '';
   const row = (label, item) => {
+    if (item.skipped) return '';
     const detail = [item.provider, item.model].filter(Boolean).join(' · ');
     const extra = [item.latencyMs ? `${item.latencyMs} ms` : '', item.message].filter(Boolean).join(' · ');
     return `<div class="model-test-item ${item.ok ? 'ok' : 'bad'}"><b>${label}</b><span>${esc(detail)}</span><span class="model-test-msg">${esc(extra)}</span></div>`;
   };
-  return `<div class="model-test-result">${row('文本模型', result.text)}${row('生图模型', result.image)}</div>`;
+  const html = `${row('文本模型', result.text)}${row('生图模型', result.image)}`;
+  return html ? `<div class="model-test-result">${html}</div>` : '';
 }
 
 function renderModelSettings() {
@@ -577,14 +639,23 @@ function renderModelSettings() {
   if (!config) return '<p class="settings-note">暂无模型配置。</p>';
   const missing = [];
   if (config.text.provider !== 'none' && !config.text.hasKey) missing.push('文本模型');
-  if (!config.image.hasKey) missing.push('生图模型');
+  if (config.image.provider !== 'none' && !config.image.hasKey) missing.push('生图模型');
+  const bothDisabled = config.text.provider === 'none' && config.image.provider === 'none';
+  const textDisabled = config.text.provider === 'none';
+  const imageDisabled = config.image.provider === 'none';
+  const anyDisabled = textDisabled || imageDisabled;
+  const disabledNames = [textDisabled ? '文本模型' : '', imageDisabled ? '生图模型' : ''].filter(Boolean);
   const textPreset = TEXT_MODEL_PRESETS[config.text.provider] ?? { model: 'gpt-4o-mini', base: '' };
   const textArkPlan = config.text.arkPlan || arkPlanFromBase(config.text.baseUrl);
   const imageArkPlan = config.image.arkPlan || arkPlanFromBase(config.image.baseUrl);
   return `
-    ${missing.length
-      ? `<div class="model-missing"><b>请配置模型与密钥</b><span>${missing.join('、')}还没有可用配置：数据库和 .env 环境变量都没有找到。填写下方 API Key 并保存后即可使用。</span></div>`
-      : ''}
+    ${bothDisabled
+      ? `<div class="model-missing"><b>当前未启用模型</b><span>文本模型和生图模型都设置为「不使用」。请先配置或从备份导入模型与密钥后再使用；生成页也会持续提示。</span></div>`
+      : missing.length
+        ? `<div class="model-missing"><b>请配置模型与密钥</b><span>${missing.join('、')}还没有可用配置：数据库和 .env 环境变量都没有找到。填写下方 API Key 并保存后即可使用。</span></div>`
+        : anyDisabled
+          ? `<div class="model-missing"><b>${disabledNames.join('、')}当前为「不使用」</b><span>相关步骤会提示先配置或导入；如需继续使用，请选择提供方、填写 API Key 并保存。</span></div>`
+          : ''}
     <div class="model-source-row">
       <span>文本模型来源：<b>${esc(modelSourceText(config.text))}</b></span>
       <span>生图模型来源：<b>${esc(modelSourceText(config.image))}</b></span>
@@ -599,22 +670,27 @@ function renderModelSettings() {
           <select class="inp" data-model-text-ark-plan>${settingOptions(ARK_PLAN_OPTIONS, textArkPlan)}</select>
         </label>
         <label class="settings-field"><span>模型 ID</span>
-          <input class="inp" data-model-text-model value="${esc(config.text.model)}" placeholder="${esc(textPreset.model)}">
+          <input class="inp" data-model-text-model value="${esc(config.text.model)}" placeholder="${esc(textPreset.model)}" ${textDisabled ? 'disabled' : ''}>
         </label>
         <label class="settings-field wide"><span>Base URL</span>
-          <input class="inp" data-model-text-base value="${esc(config.text.baseUrl)}" placeholder="${esc(textPreset.base)}">
+          <input class="inp" data-model-text-base value="${esc(config.text.baseUrl)}" placeholder="${esc(textPreset.base)}" ${textDisabled ? 'disabled' : ''}>
         </label>
         <label class="settings-field"><span>推理强度</span>
-          <select class="inp" data-model-text-reasoning>
+          <select class="inp" data-model-text-reasoning ${textDisabled ? 'disabled' : ''}>
             ${settingOptions(reasoningOptions(config.text.provider, config.text.reasoningEffort), config.text.reasoningEffort)}
           </select>
         </label>
         <label class="settings-field"><span>API Key</span>
-          <input class="inp" type="password" data-model-text-key autocomplete="new-password" placeholder="${config.text.hasKey ? '留空保持不变' : '输入 API Key'}">
+          <input class="inp" type="password" data-model-text-key autocomplete="new-password" placeholder="${config.text.hasKey ? '留空保持不变' : '输入 API Key'}" ${textDisabled ? 'disabled' : ''}>
         </label>
       </div>
       <p class="key-state ${config.text.hasKey ? 'ok' : ''}" data-model-key-state="text">${esc(modelKeyNote(config.text))}</p>
+      ${textDisabled ? '<p class="settings-note">当前选择「不使用文本模型」：识图、卖点、视觉策略和提示词生成都会提示先配置。若要恢复，请选择提供方、填写 Key 并保存。</p>' : ''}
       <p class="settings-note" data-ark-plan-note="text" ${config.text.provider === 'ark' ? '' : 'hidden'}>Coding Plan 用专属 Key + <code>/api/coding/v3</code>，Agent Plan 用专属 Key + <code>/api/plan/v3</code>，标准 API 用普通方舟 Key + <code>/api/v3</code>；套餐 Key 不可混用，否则会鉴权失败或产生额外费用。</p>
+      <div class="model-save-row">
+        <button class="btn" data-action="save-model-settings" data-model-scope="text" ${state.modelConfigSaving ? 'disabled' : ''}>${state.modelConfigSaving ? '保存中…' : '保存文本模型'}</button>
+        <button class="btn" data-action="test-model-connectivity" data-model-scope="text" ${state.modelConfigSaving || state.modelTesting ? 'disabled' : ''}>测试文本模型</button>
+      </div>
     </div>
     <div class="model-block">
       <div class="model-block-head"><b>生图模型</b><span>提示词生成后的图片任务</span></div>
@@ -626,30 +702,35 @@ function renderModelSettings() {
           <select class="inp" data-model-image-ark-plan>${settingOptions(IMAGE_ARK_PLAN_OPTIONS, imageArkPlan)}</select>
         </label>
         <label class="settings-field"><span>模型 ID</span>
-          <input class="inp" data-model-image-model value="${esc(config.image.model)}" placeholder="gpt-image-2">
+          <input class="inp" data-model-image-model value="${esc(config.image.model)}" placeholder="gpt-image-2" ${imageDisabled ? 'disabled' : ''}>
         </label>
         <label class="settings-field wide"><span>Base URL</span>
-          <input class="inp" data-model-image-base value="${esc(config.image.baseUrl)}" placeholder="https://task.65536.space/v1">
+          <input class="inp" data-model-image-base value="${esc(config.image.baseUrl)}" placeholder="https://task.65536.space/v1" ${imageDisabled ? 'disabled' : ''}>
         </label>
         <label class="settings-field" data-image-resolution-field ${IMAGE_RESOLUTION_OPTIONS[config.image.provider] ? '' : 'hidden'}><span>生图分辨率</span>
-          <select class="inp" data-model-image-resolution>${settingOptions(IMAGE_RESOLUTION_OPTIONS[config.image.provider] ?? [['', '自动（由模型决定）']], config.image.resolution)}</select>
+          <select class="inp" data-model-image-resolution ${imageDisabled ? 'disabled' : ''}>${settingOptions(IMAGE_RESOLUTION_OPTIONS[config.image.provider] ?? [['', '自动（由模型决定）']], config.image.resolution)}</select>
         </label>
         <label class="settings-field"><span>API Key</span>
-          <input class="inp" type="password" data-model-image-key autocomplete="new-password" placeholder="${config.image.hasKey ? '留空保持不变' : '输入 API Key'}">
+          <input class="inp" type="password" data-model-image-key autocomplete="new-password" placeholder="${config.image.hasKey ? '留空保持不变' : '输入 API Key'}" ${imageDisabled ? 'disabled' : ''}>
         </label>
       </div>
       <p class="key-state ${config.image.hasKey ? 'ok' : ''}" data-model-key-state="image">${esc(modelKeyNote(config.image))}</p>
+      ${imageDisabled ? '<p class="settings-note">当前选择「不使用图片模型」：提示词可以生成，但「生成本套」会提示先配置/导入生图模型。若要恢复，请选择提供方、填写 Key 并保存。</p>' : ''}
       <p class="settings-note" data-ark-plan-note="image" ${config.image.provider === 'ark' ? '' : 'hidden'}>Agent Plan 生图用专属 Key + <code>/api/plan/v3</code>，可选 <code>doubao-seedream-5.5</code>、<code>5.0-pro</code>、<code>5.0-flash</code>；Coding Plan 不提供生图，请选标准 API 或 Agent Plan。</p>
       <p class="settings-note">“自动”表示不指定固定像素档位，由 Seedream 按每个图位的 1:1 / 3:4 / 9:16 等比例选择推荐尺寸；选 1K / 1.5K / 2K 则统一使用该档位。</p>
+      <div class="model-save-row">
+        <button class="btn" data-action="save-model-settings" data-model-scope="image" ${state.modelConfigSaving ? 'disabled' : ''}>${state.modelConfigSaving ? '保存中…' : '保存生图模型'}</button>
+        <button class="btn" data-action="test-model-connectivity" data-model-scope="image" ${state.modelConfigSaving || state.modelTesting ? 'disabled' : ''}>测试生图模型</button>
+      </div>
     </div>
     ${state.modelConfigNotice ? `<p class="settings-note"><b>${state.modelConfigNotice.error ? '操作失败：' : state.modelConfigNotice.label ? `${esc(state.modelConfigNotice.label)}：` : '保存成功：'}</b>${esc(state.modelConfigNotice.text)}</p>` : ''}
     <div class="model-save-row">
-      <button class="btn btn-primary" data-action="save-model-settings" ${state.modelConfigSaving ? 'disabled' : ''}>${state.modelConfigSaving ? '保存中…' : '保存模型配置'}</button>
-      <button class="btn" data-action="test-model-connectivity" ${state.modelConfigSaving || state.modelTesting ? 'disabled' : ''}>${state.modelTesting ? '测试中…' : '测试连通性'}</button>
+      <button class="btn btn-primary" data-action="save-model-settings" data-model-scope="all" ${state.modelConfigSaving ? 'disabled' : ''}>${state.modelConfigSaving ? '保存中…' : '保存全部配置'}</button>
+      <button class="btn" data-action="test-model-connectivity" data-model-scope="all" ${state.modelConfigSaving || state.modelTesting ? 'disabled' : ''}>${state.modelTesting ? '测试中…' : '测试已配置模型'}</button>
     </div>
     ${renderModelTestResult()}
-    <p class="settings-note">模型 ID 可直接编辑；供应商更新模型 ID 后改这里即可，切换接入方式不会覆盖自定义 ID。保存时优先写入数据库；数据库不可用时才落本地加密文件。API Key 只在保存时提交，读取时仅返回是否已配置（AES-256-GCM 加密）。留空保存会保留已有密钥或继续使用 .env。</p>
-    <p class="settings-note">「测试连通性」会用当前已保存的配置各调用一次文本模型（少量 token）和生图模型（1 张图），用于确认密钥、端点与网络是否可用；表单修改请先保存再测试，测试不会保存生成图片。模型与密钥会随「备份与迁移」的整库备份一起加密导出；公共环境交还前可在设置页的「重置模型与密钥」卡片清除应用内配置（.env 文件不受影响）。</p>`;
+    <p class="settings-note">可分别保存文本模型或生图模型，也可一次保存全部；保存一侧时另一侧保持原配置。模型 ID 可直接编辑；供应商更新模型 ID 后改这里即可，切换接入方式不会覆盖自定义 ID。保存时优先写入数据库；数据库不可用时才落本地加密文件。API Key 只在保存时提交，读取时仅返回是否已配置（AES-256-GCM 加密）。留空保存会保留已有密钥或继续使用 .env。</p>
+    <p class="settings-note">「测试连通性」只测当前已保存的配置：文本模型发一次极简对话，生图模型只请求 <code>/models</code> 验证端点和 API Key，不会实际生图。配置了哪一侧就测哪一侧；表单修改请先保存再测试。模型与密钥会随「备份与迁移」的整库备份一起加密导出；公共环境交还前可在设置页的「重置模型与密钥」卡片清除应用内配置（.env 文件不受影响）。</p>`;
 }
 
 async function loadModelConfig(force = false) {
@@ -669,7 +750,7 @@ async function loadModelConfig(force = false) {
   }
 }
 
-async function saveModelSettingsFromForm() {
+async function saveModelSettingsFromForm(scope = 'all') {
   if (state.modelConfigSaving) return;
   const value = (selector) => document.querySelector(selector)?.value?.trim() ?? '';
   const textProvider = value('[data-model-text-provider]');
@@ -678,19 +759,20 @@ async function saveModelSettingsFromForm() {
   const imageKey = value('[data-model-image-key]');
   const textLabel = TEXT_MODEL_PROVIDERS.find(([provider]) => provider === textProvider)?.[1] ?? textProvider;
   const imageLabel = IMAGE_MODEL_PROVIDERS.find(([provider]) => provider === imageProvider)?.[1] ?? imageProvider;
-  if (textProvider !== 'none' && !textKey && !modelProviderProfile('text', textProvider)?.hasKey) {
+  if (scope !== 'image' && textProvider !== 'none' && !textKey && !modelProviderProfile('text', textProvider)?.hasKey) {
     state.modelConfigNotice = { error: true, text: `${textLabel}还没有配置 API Key，请填写后再保存。` };
     renderSettings();
     showToast(state.modelConfigNotice.text, true);
     return;
   }
-  if (!imageKey && !modelProviderProfile('image', imageProvider)?.hasKey) {
+  if (scope !== 'text' && imageProvider !== 'none' && !imageKey && !modelProviderProfile('image', imageProvider)?.hasKey) {
     state.modelConfigNotice = { error: true, text: `${imageLabel}还没有配置 API Key，请填写后再保存。` };
     renderSettings();
     showToast(state.modelConfigNotice.text, true);
     return;
   }
   const payload = {
+    scope,
     text: {
       provider: textProvider,
       arkPlan: value('[data-model-text-ark-plan]') || 'standard',
@@ -709,7 +791,7 @@ async function saveModelSettingsFromForm() {
     },
   };
   state.modelConfigSaving = true;
-  const button = document.querySelector('[data-action="save-model-settings"]');
+  const button = document.querySelector(`[data-action="save-model-settings"][data-model-scope="${scope}"]`);
   if (button) {
     button.disabled = true;
     button.textContent = '保存中…';
@@ -724,9 +806,10 @@ async function saveModelSettingsFromForm() {
     state.modelTestResult = null;
     const where = config.storage === 'database'
       ? '数据库'
-      : config.storage === 'local' ? '本地加密文件（数据库未连接）' : '当前配置';
-    state.modelConfigNotice = { error: false, text: `已保存到${where}，可继续编辑后再次保存。` };
-    showToast(`模型配置已保存到${where}`);
+      : config.storage === 'local' ? '本地加密文件' : '当前配置';
+    const label = scope === 'text' ? '文本模型已保存' : scope === 'image' ? '生图模型已保存' : '全部配置已保存';
+    state.modelConfigNotice = { error: false, label, text: `已保存到${where}。` };
+    showToast(`${label}（${where}）`);
   } catch (error) {
     state.modelConfigError = error.message || '保存模型配置失败';
     state.modelConfigNotice = { error: true, text: state.modelConfigError };
@@ -742,7 +825,7 @@ async function saveModelSettingsFromForm() {
 
 async function resetModelSettings() {
   if (state.modelConfigSaving) return;
-  if (!window.confirm('确定清除应用内保存的所有模型与 API Key 吗？\n\n会删除数据库中的模型配置和本地加密配置文件，此操作不可撤销。.env 环境变量不会被修改。')) {
+  if (!window.confirm('确定重置模型与密钥吗？\n\n重置后：文本模型 = 不使用文本模型，图片模型 = 不使用图片模型，所有 API Key 清空。需要重新配置或从备份导入后才能使用，操作不可撤销。')) {
     return;
   }
   state.modelConfigSaving = true;
@@ -755,30 +838,41 @@ async function resetModelSettings() {
     state.modelConfigNotice = {
       error: false,
       label: '重置完成',
-      text: '已清除应用内保存的模型与密钥。若仍显示已配置，请检查 .env 环境变量。',
+      text: '文本模型已设为「不使用文本模型」，图片模型已设为「不使用图片模型」。请重新配置模型与密钥，或从「备份与迁移」导入后再使用。',
     };
-    showToast('模型与密钥已重置');
+    showToast('已重置为不使用模型，请配置或导入后再使用', true);
   } catch (error) {
     state.modelConfigNotice = { error: true, text: error.message || '重置模型配置失败' };
     showToast(state.modelConfigNotice.text, true);
   } finally {
     state.modelConfigSaving = false;
     renderSettings();
-    if (state.step === 4) render();
+    render();
   }
 }
 
-async function testModelConnectivity() {
+async function testModelConnectivity(scope = 'all') {
   if (state.modelTesting || state.modelConfigSaving) return;
   state.modelTesting = true;
   state.modelTestResult = null;
   state.modelConfigNotice = null;
   renderSettings();
   try {
-    const result = await api('/api/settings/models/test', { method: 'POST' });
+    const result = await api('/api/settings/models/test', {
+      method: 'POST',
+      body: JSON.stringify({ scope }),
+    });
     state.modelTestResult = result;
-    const okCount = [result?.text?.ok, result?.image?.ok].filter(Boolean).length;
-    showToast(okCount === 2 ? '文本与生图模型均可用' : `连通性测试完成：${okCount}/2 可用`, okCount !== 2);
+    const tested = [result?.text, result?.image].filter((item) => item && !item.skipped);
+    if (!tested.length) {
+      showToast('没有可测试的已配置模型', true);
+      return;
+    }
+    const okCount = tested.filter((item) => item.ok).length;
+    showToast(
+      okCount === tested.length ? '连通性测试通过' : `连通性测试完成：${okCount}/${tested.length} 可用`,
+      okCount !== tested.length,
+    );
   } catch (error) {
     state.modelConfigNotice = { error: true, text: error.message || '模型连通性测试失败' };
     showToast(state.modelConfigNotice.text, true);
@@ -819,7 +913,7 @@ function renderDataDirSettings() {
       <span>当前目录：<b>${esc(info.path)}</b></span>
       <span>${info.isCustom ? '自定义位置' : '默认位置'} · 剩余 ${esc(formatBytes(info.freeBytes))}</span>
     </div>
-    <p class="settings-note">数据库、上传图、任务、账单、配置与日志都保存在这个目录。更改位置会先写入迁移标记，重启后在服务启动前复制并校验；旧目录改名保留，不会直接删除。</p>
+    <p class="settings-note">数据库、上传图、任务、账单、配置与日志都保存在这个目录。更改位置会先写入迁移标记，重启后在服务启动前复制并校验；旧目录改名保留，不会直接删除。迁移完成后应用会自动重启；如果没有自动重新打开，请从开始菜单再次启动。</p>
     <div class="model-save-row">
       <button class="btn btn-sm" data-action="open-data-dir">打开目录</button>
       <button class="btn btn-sm" data-action="change-data-dir">更改位置…</button>
@@ -1030,6 +1124,7 @@ async function restoreBackupFromSettings() {
 function renderSettings() {
   const categories = state.catalog?.categories ?? [];
   const platforms = state.catalog?.platforms ?? [];
+  const production = isProductionMode();
   const theme = appSettings.theme;
   const current = resolvedTheme();
   const themeOption = (value, label, desc) => `
@@ -1048,6 +1143,21 @@ function renderSettings() {
         ${themeOption('dark', '夜间', '始终使用深色界面')}
       </div>
       <p class="settings-note">自动模式按 Asia/Shanghai 时区判断，不受浏览器本地时区影响。</p>
+    </section>
+    <section class="settings-section">
+      <div class="settings-head">
+        <h3>字号</h3>
+        <span class="settings-current" id="settingsFontState">正文 ${appSettings.bodyFontSize}px · 标题 ${appSettings.titleFontSize}px</span>
+      </div>
+      <div class="settings-grid">
+        <label class="settings-field"><span>正文（12–20px）</span>
+          <input class="inp" type="number" min="12" max="20" step="1" value="${appSettings.bodyFontSize}" data-setting-body-font>
+        </label>
+        <label class="settings-field"><span>标题（16–36px）</span>
+          <input class="inp" type="number" min="16" max="36" step="1" value="${appSettings.titleFontSize}" data-setting-title-font>
+        </label>
+      </div>
+      <p class="settings-note">只调整主功能区的正文与标题字号，图片比例、卡片布局和系统设置面板不受影响。修改后立即生效并保存在本机。</p>
     </section>
     <section class="settings-section">
       <h3>默认选项</h3>
@@ -1099,7 +1209,7 @@ function renderSettings() {
           </div>
         </div>
       </div>
-      <p class="settings-note">全量 = 所有参与提示词生成的图位都出图；部分 = 只出前 N 张。</p>
+      <p class="settings-note">${production ? '生产环境首次启动默认全量；你可以按需切换为「部分」并设置张数。' : '全量 = 所有参与提示词生成的图位都出图；部分 = 只出前 N 张。'}</p>
     </section>
     <section class="settings-section">
       <h3>模型与密钥</h3>
@@ -1153,14 +1263,26 @@ function setThemeMode(mode) {
 }
 
 function resetSettings() {
-  appSettings = { ...DEFAULT_SETTINGS };
+  appSettings = {
+    ...DEFAULT_SETTINGS,
+    ...(isProductionMode() ? { mainScope: 'all', detailScope: 'all' } : {}),
+  };
   saveSettings();
   resetPromptSelectionAfterScopeChange();
   applyTheme();
+  applyFontSize();
   applyDefaultsIfPristine();
   renderSettings();
   render();
   showToast('已恢复默认设置');
+}
+
+function apiErrorMessage(body, status) {
+  const details = Array.isArray(body?.details)
+    ? body.details
+    : Array.isArray(body?.issues) ? body.issues : [];
+  const message = body?.message || `请求失败（${status}）`;
+  return details.length ? `${message}：${details.join('；')}` : message;
 }
 
 async function apiRaw(path, options = {}) {
@@ -1174,7 +1296,7 @@ async function apiRaw(path, options = {}) {
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const error = new Error(body.message || `请求失败（${response.status}）`);
+    const error = new Error(apiErrorMessage(body, response.status));
     error.body = body;
     error.status = response.status;
     throw error;
@@ -1197,8 +1319,7 @@ async function streamNdjson(path, payload, onEvent) {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    const details = Array.isArray(body.issues) && body.issues.length ? `：${body.issues.join('；')}` : '';
-    const error = new Error(`${body.message || `请求失败（${response.status}）`}${details}`);
+    const error = new Error(apiErrorMessage(body, response.status));
     error.body = body;
     error.status = response.status;
     throw error;
@@ -1217,7 +1338,8 @@ async function streamNdjson(path, payload, onEvent) {
       return;
     }
     if (event.type === 'error') {
-      const error = new Error(event.message || '生成失败');
+      const issues = Array.isArray(event.issues) && event.issues.length ? `：${event.issues.join('；')}` : '';
+      const error = new Error(`${event.message || '生成失败'}${issues}`);
       error.body = event;
       throw error;
     }
@@ -1499,6 +1621,7 @@ function invalidateDownstream() {
   state.planResult = null;
   state.strategyDraft = null;
   state.promptContents = [];
+  state.promptError = null;
   state.strategyError = null;
   state.sellingError = null;
   state.ruleDraft = false;
@@ -1520,6 +1643,7 @@ function invalidatePlanAfterSellingChange() {
   state.planResult = null;
   state.strategyDraft = null;
   state.promptContents = [];
+  state.promptError = null;
   state.strategyError = null;
   state.sellingError = null;
   state.ruleDraft = false;
@@ -1560,6 +1684,7 @@ function buildBrief() {
 }
 
 async function describeProductImages({ silent = false } = {}) {
+  if (!ensureTextModelReady()) throw new Error('请先配置文本模型');
   if (!canDescribeProduct()) throw new Error('AI 识图需要先填写商品名并上传至少 1 张商品图');
   if (!silent) beginAction('describe-product', 'AI 正在识图写商品描述…');
   try {
@@ -1633,6 +1758,7 @@ function mergeSellingCandidates(previous, candidates, regenerate) {
 }
 
 async function loadSelling({ regenerate = false } = {}) {
+  if (!ensureTextModelReady()) throw new Error('请先配置文本模型');
   const hasDescription = await ensureDescription();
   if (!hasDescription) {
     state.selling = state.selling ?? [];
@@ -1755,7 +1881,7 @@ function renderProductStep() {
     <div class="two-col">
       <section class="panel">
         <div class="section-head"><h2 class="section-title">基础信息</h2><span class="section-note"><i class="req" aria-hidden="true">*</i> 为必填</span></div>
-        <div class="field"><label for="f-name"><span>商品名称<i class="req" aria-hidden="true">*</i></span></label><input class="inp" id="f-name" data-field="name" value="${esc(state.product.name)}" placeholder="如：拾山茶事 · 陶瓷手冲滤杯"></div>
+        <div class="field"><label for="f-name"><span>商品名称<i class="req" aria-hidden="true">*</i></span></label><input class="inp" id="f-name" data-field="name" value="${esc(state.product.name)}" placeholder="陶瓷手冲滤杯"></div>
         <div class="field"><label for="f-category"><span>品类<i class="req" aria-hidden="true">*</i></span></label><select class="inp" id="f-category" data-field="categoryKey">
           ${(state.catalog?.categories ?? []).map((item) => `<option value="${esc(item.key)}" ${item.key === state.product.categoryKey ? 'selected' : ''}>${esc(item.name)}</option>`).join('')}
         </select><span class="field-hint">品类提供购买决策路径、卖点维度和合规红线。</span></div>
@@ -1889,8 +2015,43 @@ function isProductionMode() {
   return Boolean(state.catalog?.runtime?.production);
 }
 
+function textModelConfigured() {
+  const config = state.modelConfig;
+  return !config || (config.text.provider !== 'none' && Boolean(config.text.hasKey));
+}
+
+function imageModelConfigured() {
+  const config = state.modelConfig;
+  return !config || (config.image.provider !== 'none' && Boolean(config.image.hasKey));
+}
+
+/** 文本与生图都可用才算配置完整；任一为「不使用」都持续提示。 */
+function modelConfigUsable() {
+  return textModelConfigured() && imageModelConfigured();
+}
+
+function ensureTextModelReady() {
+  if (textModelConfigured()) return true;
+  showToast('请先在「系统设置 → 模型与密钥」配置或导入文本模型后再使用', true);
+  return false;
+}
+
+function ensureImageModelReady() {
+  if (imageModelConfigured()) return true;
+  showToast('请先在「系统设置 → 模型与密钥」配置或导入生图模型后再使用', true);
+  return false;
+}
+
+function modelConfigGateHtml() {
+  if (!state.modelConfig || modelConfigUsable()) return '';
+  const disabled = [];
+  if (state.modelConfig.text.provider === 'none') disabled.push('文本模型');
+  if (state.modelConfig.image.provider === 'none') disabled.push('图片模型');
+  const detail = disabled.length ? `当前${disabled.join('、')}为「不使用」。` : '模型与密钥尚未配置完整。';
+  return `<div class="notice model-gate"><span class="req" aria-hidden="true">!</span><span><b>请先配置或导入模型与密钥。</b>${detail}识图、卖点、视觉策略、提示词和生图都需要模型；请到「系统设置 → 模型与密钥」配置，或从「备份与迁移」导入后再使用。</span><span class="action-group"><button class="btn btn-sm btn-primary" data-action="settings">去配置模型</button></span></div>`;
+}
+
 function promptLimit(kind) {
-  if (isProductionMode()) return Number.POSITIVE_INFINITY;
   const mode = kind === 'main' ? appSettings.mainScope : appSettings.detailScope;
   if (mode === 'all') return Number.POSITIVE_INFINITY;
   return kind === 'main' ? appSettings.maxMain : appSettings.maxDetail;
@@ -1906,12 +2067,8 @@ function resetPromptSelectionAfterScopeChange() {
 /** 服务端 limits：全量用一个足够大的上限表示“不限张数”。 */
 function generationLimits() {
   return {
-    maxMain: isProductionMode() || appSettings.mainScope === 'all'
-      ? ALL_UNITS_LIMIT
-      : appSettings.maxMain,
-    maxDetail: isProductionMode() || appSettings.detailScope === 'all'
-      ? ALL_UNITS_LIMIT
-      : appSettings.maxDetail,
+    maxMain: appSettings.mainScope === 'all' ? ALL_UNITS_LIMIT : appSettings.maxMain,
+    maxDetail: appSettings.detailScope === 'all' ? ALL_UNITS_LIMIT : appSettings.maxDetail,
   };
 }
 
@@ -1954,6 +2111,29 @@ function compiledMatchesParticipation() {
   const compiled = state.planResult?.compiled?.prompts?.map((prompt) => prompt.unitKey).sort() ?? [];
   const participants = participatingUnitKeys().sort();
   return compiled.length > 0 && compiled.length === participants.length && compiled.every((key, index) => key === participants[index]);
+}
+
+/**
+ * 参与生成但还没有编译出提示词的图位。
+ *
+ * 提示词流式生成时，某个图位连续失败会让整条流以 error 结束，此时前面的图位已经编译好。
+ * 这类「部分失败」必须显性化：否则界面只看得到已完成的图位，用户以为流程正常，
+ * 生成图片时又会静默少生成几张。这里统一算出缺口，供提示条与生成前校验使用。
+ */
+function missingPromptUnits() {
+  const compiledKeys = new Set((state.planResult?.compiled?.prompts ?? []).map((prompt) => prompt.unitKey));
+  return allPlanUnits().filter((unit) => isUnitParticipating(unit.key) && !compiledKeys.has(unit.key));
+}
+
+function promptCoverageIssue() {
+  const missing = missingPromptUnits();
+  if (!missing.length) return '';
+  const labels = missing
+    .slice(0, 6)
+    .map((unit) => `${unit.kind === 'main' ? '主图' : '详情'}「${unit.name}」`)
+    .join('、');
+  const rest = missing.length > 6 ? ` 等 ${missing.length} 个图位` : '';
+  return `有 ${missing.length} 个参与生成的图位还没有提示词：${labels}${rest}`;
 }
 
 /** 结果页按已编译的提示词判断文案模式，避免和图位页草稿状态混淆。 */
@@ -2557,6 +2737,7 @@ function renderUnitPlanStep(result) {
     <p class="step-eyebrow">04 / 图位确认</p>
     <h1 class="step-title">确认图位</h1>
     <p class="step-lede">图位确认决定每张图讲什么、怎么呈现。主图与详情分开管理；所有图位默认参与提示词生成，需要排除时再点「批量管理」勾选。</p>
+    ${state.strategyError ? `<div class="notice"><span class="req" aria-hidden="true">!</span><span>${esc(state.strategyError)}</span><span class="action-group"><button class="btn btn-sm" data-action="to-strategy">返回视觉风格重新生成</button></span></div>` : ''}
     <div class="stage-toolbar">
       <button class="btn btn-sm btn-ghost" data-action="to-strategy">← 返回视觉风格</button>
       <div class="action-group">
@@ -2612,6 +2793,8 @@ function renderUnitPlanStep(result) {
         ${units.map((unit) => {
           const item = strategy.units.find((entry) => entry.unitKey === unit.key) ?? {
             unitKey: unit.key,
+            role: unit.role,
+            name: unit.name,
             sellingPoint: points[0]?.text ?? '',
             focus: unit.name,
             proof: '',
@@ -2695,13 +2878,14 @@ function renderPromptList(result) {
   const cost = estimatePlanCost(selectedTotal);
   const participating = participatingUnitKeys().length;
   const baked = textBakedInResult();
-  const limitText = isProductionMode()
-    ? '生产环境全部图位都会出图'
-    : `生图范围：主图${appSettings.mainScope === 'all' ? '全量' : `前 ${appSettings.maxMain} 张`}、详情${appSettings.detailScope === 'all' ? '全量' : `前 ${appSettings.maxDetail} 屏`}（可在系统设置调整）`;
+  const missing = missingPromptUnits();
+  const promptProblem = [state.promptError, promptCoverageIssue()].filter(Boolean).join('；');
+  const limitText = `生图范围：主图${appSettings.mainScope === 'all' ? '全量' : `前 ${appSettings.maxMain} 张`}、详情${appSettings.detailScope === 'all' ? '全量' : `前 ${appSettings.maxDetail} 屏`}（可在系统设置调整）`;
   return `
     <p class="step-eyebrow">05 / 提示词确认</p>
     <h1 class="step-title">确认每个图位的提示词</h1>
     <p class="step-lede">AI 按已确认的图位，为参与生成的每个图位写了画面内容；程序再把内容套进固定格式。${baked ? '本轮文案参与生图，提示词里已经写入中文文案、价格与合规话术。' : '这里看的是底图要画什么、用什么提示词，还不是最终成图。'}</p>
+    ${promptProblem ? `<div class="notice is-error" role="alert" data-prompt-error><span class="req" aria-hidden="true">!</span><span><strong>提示词生成未完成：</strong>${esc(promptProblem)}。缺失的图位不会生成图片，请先补齐或重新生成提示词后再继续。</span><span class="action-group">${missing.length ? `<button class="btn btn-sm" data-action="retry-missing-prompts" ${state.busy || state.jobActive ? 'disabled' : ''}>补齐缺失提示词</button>` : ''}<button class="btn btn-sm" data-action="regenerate-prompts" ${state.busy || state.jobActive ? 'disabled' : ''}>全部重新生成</button></span></div>` : ''}
     ${state.compiledStale ? `<div class="notice"><span>!</span><span>视觉风格、图位参与范围或文案模式已修改，当前提示词可能已过期；请点右上角「重新生成提示词」。</span></div>` : ''}
     ${baked ? '<div class="notice"><span>i</span><span>文案已参与生图：本轮以最终成图为准，白底图仍保持无字抠图。</span></div>' : ''}
     ${result.strategy?.source === 'rule' || state.ruleDraft ? `<div class="notice"><span>!</span><span>当前是规则草稿（AI 未参与），只用于临时占位；建议返回视觉风格页重新生成。</span></div>` : ''}
@@ -2735,7 +2919,7 @@ function renderPromptList(result) {
         <button class="btn btn-ghost" data-action="edit-strategy">← 修改视觉风格</button>
       </div>
       <div class="action-group">
-        <button class="btn btn-primary" data-action="generate-and-view" ${state.jobActive || !selectedTotal || state.compiledStale ? 'disabled' : ''}>生成 →</button>
+        <button class="btn btn-primary" data-action="generate-and-view" title="${missing.length ? `还有 ${missing.length} 个图位没有提示词，补齐后才能生成` : ''}" ${state.jobActive || !selectedTotal || state.compiledStale || missing.length ? 'disabled' : ''}>生成 →</button>
       </div>
     </div>`;
 }
@@ -2750,10 +2934,12 @@ function renderResultsStep() {
   const tabGenerated = units.filter((unit) => state.generated[unit.key]).length;
   const baked = textBakedInResult();
   const exportable = generatedCount > 0;
+  const missing = missingPromptUnits();
   return `
     <p class="step-eyebrow">06 / 生成结果</p>
     <h1 class="step-title">生成结果</h1>
     <p class="step-lede">${baked ? '本轮文案已随提示词进入画面，以最终成图为准。' : '底图与文案层分开，常规卡片右上角的 T 可继续调整文案层。'}营销文案按类别完整展示，不满意可单独重新生成。</p>
+    ${missing.length ? `<div class="notice is-error" role="alert" data-prompt-error><span class="req" aria-hidden="true">!</span><span><strong>提示词不完整：</strong>${esc(promptCoverageIssue())}。缺失的图位不会生成图片，请返回提示词页补齐后再生成。</span><span class="action-group"><button class="btn btn-sm" data-action="to-prompts">返回提示词页</button></span></div>` : ''}
     <div class="quick-bar">
       <div class="quick-bar-text">
         <b>这一套已完成</b>
@@ -2776,7 +2962,7 @@ function renderResultsStep() {
         <span class="bg-tag">套 A</span>
         <span class="bg-name">${esc(getCategory()?.name ?? '')} · ${esc(getPlatform()?.name ?? '')}</span>
         <span class="bg-meta">${kind === 'main' ? '主图' : '详情'} ${units.length} 张 · ${state.jobActive ? '生成中' : tabGenerated ? `已生成 ${tabGenerated} / ${units.length}` : '待生成'}</span>
-        <span class="bg-actions"><button class="btn btn-sm ${generatedCount ? '' : 'btn-primary'}" data-action="generate-images" ${state.jobActive ? 'disabled' : ''}>${state.jobActive ? '生成中…' : generatedCount ? '重新生成' : '生成本套'}</button></span>
+        <span class="bg-actions"><button class="btn btn-sm ${generatedCount ? '' : 'btn-primary'}" data-action="generate-images" title="${missing.length ? `还有 ${missing.length} 个图位没有提示词，补齐后才能生成` : ''}" ${state.jobActive || missing.length ? 'disabled' : ''}>${state.jobActive ? '生成中…' : generatedCount ? '重新生成' : '生成本套'}</button></span>
       </div>
       ${units.length ? `<div class="grid">${units.map((unit) => resultCell(unit, kind)).join('')}</div>` : '<p class="context-empty">这一组还没有图位。</p>'}
     </div>
@@ -2813,7 +2999,7 @@ function renderStage() {
       : renderPlanStep();
   }
   if (state.step === 6) body = renderResultsStep();
-  stage.innerHTML = `<div class="stage-inner">${body}</div>`;
+  stage.innerHTML = `<div class="stage-inner">${modelConfigGateHtml()}${body}</div>`;
   autoGrowTextareas(stage);
 }
 
@@ -2894,6 +3080,7 @@ function loadDemo() {
   state.planResult = null;
   state.strategyDraft = null;
   state.promptContents = [];
+  state.promptError = null;
   state.strategyError = null;
   state.ruleDraft = false;
   state.promptSelection = {};
@@ -2933,10 +3120,12 @@ async function loadStrategyEstimate() {
 }
 
 async function generateStrategy() {
+  if (!ensureTextModelReady()) return;
   const points = selectedPoints();
   if (!points.length) return;
   state.busy = true;
   state.strategyError = null;
+  state.promptError = null;
   state.strategyLoading = true;
   state.progressText = 'AI 正在生成视觉风格…';
   updateChrome();
@@ -3030,6 +3219,7 @@ async function generateStrategy() {
           };
           state.strategyDraft = JSON.parse(JSON.stringify(strategy));
           state.promptContents = [];
+          state.promptError = null;
           state.ruleDraft = false;
           state.promptSelection = {};
           state.unitParticipation = {};
@@ -3072,27 +3262,58 @@ function splitStrategyList(value, mode = 'line') {
   return parts.map((item) => item.trim()).filter(Boolean);
 }
 
+/**
+ * 读取视觉风格表单。
+ *
+ * 只有页面上确实存在的输入框才覆盖草稿值：第 4 步「图位确认」没有主题/氛围词等输入，
+ * 以前会把草稿里的数组重新 join 再 split，模型的换行或顿号会被拆成更短的碎片，
+ * 导致服务端 schema 拒绝整个提示词请求。这里不再做无意义的二次拆分。
+ */
 function readStrategyForm() {
   const base = state.strategyDraft ?? state.planResult?.strategy;
   if (!base) throw new Error('还没有视觉策略');
   const next = JSON.parse(JSON.stringify(base));
-  const read = (field) => document.querySelector(`[data-strategy-field="${field}"]`)?.value;
-  next.theme = String(read('theme') ?? next.theme).trim();
-  next.rationale = String(read('rationale') ?? next.rationale).trim();
-  next.mood = splitStrategyList(read('mood') ?? next.mood.join('、'), 'comma');
-  next.background = {
-    hex: String(read('backgroundHex') ?? next.background.hex).trim(),
-    description: String(read('backgroundDescription') ?? next.background.description).trim(),
+  const input = (field) => document.querySelector(`[data-strategy-field="${field}"]`);
+  const readText = (field, fallback) => {
+    const element = input(field);
+    return element ? element.value.trim() : fallback;
   };
-  next.light = String(read('light') ?? next.light).trim();
-  next.materials = splitStrategyList(read('materials') ?? next.materials.join('、'), 'comma');
-  next.texture = String(read('texture') ?? next.texture).trim();
-  next.composition = splitStrategyList(read('composition') ?? next.composition.join('\n'));
-  next.avoid = splitStrategyList(read('avoid') ?? next.avoid.join('\n'));
-  next.consistencyRules = splitStrategyList(read('consistencyRules') ?? next.consistencyRules.join('\n'));
+  next.theme = readText('theme', next.theme);
+  next.rationale = readText('rationale', next.rationale);
+  const moodInput = input('mood');
+  next.mood = moodInput ? splitStrategyList(moodInput.value, 'comma') : next.mood;
+  next.background = {
+    hex: readText('backgroundHex', next.background?.hex),
+    description: readText('backgroundDescription', next.background?.description),
+  };
+  next.light = readText('light', next.light);
+  next.texture = readText('texture', next.texture);
+  // materials / composition / avoid 在第 3 步是标签编辑器，值已经写进 strategyDraft，
+  // 这里不要再 join/split，否则会把模型写的换行拆成碎片。
+  const consistencyInput = input('consistencyRules');
+  next.consistencyRules = consistencyInput
+    ? splitStrategyList(consistencyInput.value)
+    : next.consistencyRules;
+  if (!Array.isArray(next.units)) next.units = [];
   for (const row of document.querySelectorAll('[data-strategy-unit]')) {
-    const unit = next.units.find((item) => item.unitKey === row.dataset.strategyUnit);
-    if (!unit) continue;
+    const key = row.dataset.strategyUnit;
+    if (!key) continue;
+    let unit = next.units.find((item) => item?.unitKey === key);
+    if (!unit) {
+      // 视觉策略没覆盖这个图位（生成中断或模型漏图位）：用方案里的角色/名称补齐展示字段，
+      // 内容留空，由提交前的检查给出中文提示，而不是让服务端回一句“请求不合法”。
+      const meta = allPlanUnits().find((item) => item.key === key);
+      unit = {
+        unitKey: key,
+        role: meta?.role ?? '',
+        name: meta?.name ?? key,
+        sellingPoint: '',
+        focus: meta?.name ?? '',
+        proof: '',
+        rationale: '',
+      };
+      next.units.push(unit);
+    }
     const field = (name) => row.querySelector(`[data-unit-field="${name}"]`)?.value?.trim();
     unit.sellingPoint = field('sellingPoint') || unit.sellingPoint;
     unit.focus = field('focus') || unit.focus;
@@ -3102,9 +3323,93 @@ function readStrategyForm() {
   return next;
 }
 
-function validateStrategyForPrompts(strategy) {
+/** 按 UTF-16 长度裁剪，和服务端 zod 的 `.length` 保持一致（emoji / 生僻字不会溢出）。 */
+function clipStrategyText(value, max) {
+  const text = String(value ?? '').trim();
+  if (text.length <= max) return text;
+  let out = '';
+  for (const char of text) {
+    if (out.length + char.length > max) break;
+    out += char;
+  }
+  return out;
+}
+
+/** 列表裁剪：丢空条目，并把比 schema 下限更短的碎片并回上一条。 */
+function clipStrategyList(value, { maxItems, maxChars, minChars = 1 }) {
+  if (!Array.isArray(value)) return [];
+  const result = [];
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const text = clipStrategyText(item, maxChars);
+    if (!text) continue;
+    if (text.length < minChars && result.length) {
+      result[result.length - 1] = clipStrategyText(`${result[result.length - 1]}，${text}`, maxChars);
+      continue;
+    }
+    result.push(text);
+    if (result.length >= maxItems) break;
+  }
+  return result;
+}
+
+/** 服务端 /api/prompts* 的策略契约；字段上限与 src/lib/workflow/schemas.ts 保持一致。 */
+function sanitizeStrategyForRequest(strategy) {
+  const background = strategy?.background && typeof strategy.background === 'object'
+    ? {
+        hex: typeof strategy.background.hex === 'string' ? strategy.background.hex.trim() : strategy.background.hex,
+        description: clipStrategyText(strategy.background.description, 120),
+      }
+    : strategy?.background;
+  const units = Array.isArray(strategy?.units)
+    ? strategy.units
+        .map((unit) => {
+          if (!unit || typeof unit !== 'object') return null;
+          const unitKey = String(unit.unitKey ?? '').trim();
+          if (!unitKey) return null;
+          return {
+            unitKey,
+            role: String(unit.role ?? '').trim(),
+            name: String(unit.name ?? '').trim(),
+            // 服务端对 sellingPoint 没有上限，裁剪会导致和已选卖点对不上。
+            sellingPoint: String(unit.sellingPoint ?? '').trim(),
+            focus: clipStrategyText(unit.focus, 80),
+            proof: clipStrategyText(unit.proof, 120),
+            rationale: clipStrategyText(unit.rationale, 160),
+          };
+        })
+        .filter(Boolean)
+    : [];
+  return {
+    source: strategy?.source === 'rule' ? 'rule' : 'ai',
+    rationale: clipStrategyText(strategy?.rationale, 400),
+    theme: clipStrategyText(strategy?.theme, 60),
+    mood: clipStrategyList(strategy?.mood, { maxItems: 6, maxChars: 20 }),
+    background,
+    palette: Array.isArray(strategy?.palette)
+      ? strategy.palette.slice(0, 6).map((item) => ({
+          name: clipStrategyText(item?.name, 20) || '颜色',
+          hex: typeof item?.hex === 'string' ? item.hex.trim() : item?.hex,
+          role: item?.role,
+        }))
+      : strategy?.palette,
+    light: clipStrategyText(strategy?.light, 160),
+    materials: clipStrategyList(strategy?.materials, { maxItems: 6, maxChars: 20 }),
+    texture: clipStrategyText(strategy?.texture, 160),
+    composition: clipStrategyList(strategy?.composition, { maxItems: 6, maxChars: 80, minChars: 2 }),
+    avoid: clipStrategyList(strategy?.avoid, { maxItems: 16, maxChars: 30 }),
+    consistencyRules: clipStrategyList(strategy?.consistencyRules, { maxItems: 8, maxChars: 120, minChars: 2 }),
+    units,
+  };
+}
+
+/**
+ * 提交前的中文检查：与服务端 `promptStrategyIssues` 同一套规则。
+ * 这里的每一条都能被用户看懂并直接修，不再出现“提示词请求不合法”。
+ */
+function strategyContractIssues(strategy, expectedUnits = []) {
   const issues = [];
-  const len = (value) => [...String(value ?? '').trim()].length;
+  const len = (value) => String(value ?? '').trim().length;
   const hex = /^#[0-9A-Fa-f]{6}$/;
   if (!strategy || typeof strategy !== 'object') return ['视觉策略为空，请先生成视觉策略'];
   if (len(strategy.theme) < 2) issues.push('视觉主题至少 2 个字');
@@ -3116,34 +3421,108 @@ function validateStrategyForPrompts(strategy) {
     issues.push('背景材质至少 2 个字');
   }
   if (!Array.isArray(strategy.palette) || strategy.palette.length < 3) {
-    issues.push('色板至少 3 个颜色');
-  } else if (!strategy.palette.some((item) => item.role === 'primary') || !strategy.palette.some((item) => item.role === 'neutral')) {
-    issues.push('色板必须包含主色和中性色');
+    issues.push('主题配色至少 3 个颜色');
+  } else {
+    if (strategy.palette.some((item) => !hex.test(String(item?.hex ?? '')) || !item?.role)) {
+      issues.push('主题配色里存在不合法的颜色值或颜色角色');
+    }
+    if (!strategy.palette.some((item) => item.role === 'primary')) issues.push('主题配色必须包含主色');
+    if (!strategy.palette.some((item) => item.role === 'neutral')) issues.push('主题配色必须包含中性色');
   }
   if (len(strategy.light) < 4) issues.push('光线说明至少 4 个字');
   if (!Array.isArray(strategy.materials) || !strategy.materials.length) issues.push('材质至少 1 条');
   if (len(strategy.texture) < 2) issues.push('纹理/质感至少 2 个字');
-  if (!Array.isArray(strategy.composition) || !strategy.composition.length) issues.push('构图至少 1 条');
-  if (!Array.isArray(strategy.avoid) || !strategy.avoid.length) issues.push('避免项至少 1 条');
-  if (!Array.isArray(strategy.consistencyRules) || !strategy.consistencyRules.length) issues.push('统一约束至少 1 条');
-  if (!Array.isArray(strategy.units) || !strategy.units.length) {
-    issues.push('图位策略为空，可能还没生成完，请等视觉策略完成后再生成提示词');
-  } else {
-    const keys = strategy.units.map((unit) => unit.unitKey);
-    if (new Set(keys).size !== keys.length) issues.push('图位策略有重复图位');
-    for (const unit of strategy.units) {
-      if (len(unit.sellingPoint) < 1) issues.push(`${unit.unitKey || '图位'} 缺少卖点`);
-      if (len(unit.focus) < 2) issues.push(`${unit.unitKey || '图位'} 的重点至少 2 个字`);
-      if (len(unit.proof) < 2) issues.push(`${unit.unitKey || '图位'} 的证明方式至少 2 个字`);
-      if (len(unit.rationale) < 2) issues.push(`${unit.unitKey || '图位'} 的原因至少 2 个字`);
+  if (!Array.isArray(strategy.composition) || !strategy.composition.length) issues.push('构图原则至少 1 条');
+  if (!Array.isArray(strategy.avoid) || !strategy.avoid.length) issues.push('负面清单至少 1 条');
+  if (!Array.isArray(strategy.consistencyRules) || !strategy.consistencyRules.length) {
+    issues.push('全图统一约束至少 1 条');
+  }
+  const units = Array.isArray(strategy.units) ? strategy.units : [];
+  const unitMap = new Map(units.map((unit) => [String(unit?.unitKey ?? ''), unit]));
+  if (!units.length) issues.push('图位策略为空，请重新生成视觉策略');
+  for (const meta of expectedUnits) {
+    const unit = unitMap.get(meta.unitKey);
+    const label = meta.name || meta.unitKey;
+    if (!unit) {
+      issues.push(`视觉策略缺少图位「${label}」，请返回视觉风格页重新生成`);
+      continue;
     }
+    if (!len(unit.role) || !len(unit.name)) {
+      issues.push(`图位「${label}」缺少角色或名称，请返回视觉风格页重新生成`);
+    }
+    if (len(unit.sellingPoint) < 1) issues.push(`图位「${label}」没有选择卖点`);
+    if (len(unit.focus) < 2) issues.push(`图位「${label}」的具体讲什么至少 2 个字`);
+    if (len(unit.proof) < 2) issues.push(`图位「${label}」的证明方式至少 2 个字`);
+    if (len(unit.rationale) < 2) issues.push(`图位「${label}」的为什么这样拍至少 2 个字`);
   }
   return issues;
 }
 
-async function generatePrompts() {
+/** 本轮参与提示词生成的图位（交给提交前检查用）。 */
+function expectedStrategyUnits(unitKeys) {
+  const wanted = new Set(unitKeys);
+  return allPlanUnits()
+    .filter((unit) => wanted.has(unit.key))
+    .map((unit) => ({ unitKey: unit.key, role: unit.role, name: unit.name }));
+}
+
+const PROMPT_IMAGE_ROLES = ['front', 'angle45', 'detail', 'scene', 'gallery'];
+
+/**
+ * 提交前的整体检查：商品信息、卖点、图位和视觉策略都过一遍。
+ *
+ * 服务端 schema 的报错是英文字段路径，用户看不懂；这里提前拦住并给中文原因，
+ * 正常流程就不会再看到“提示词请求数据不完整”。
+ */
+function promptRequestIssues(payload, expectedUnits) {
+  const issues = [];
+  const brief = payload?.brief ?? {};
+  if (!String(brief.name ?? '').trim()) issues.push('商品名称不能为空');
+  if (!String(brief.categoryKey ?? '').trim()) issues.push('请选择商品品类');
+  if (!String(brief.platformKey ?? '').trim()) issues.push('请选择平台');
+  const images = Array.isArray(brief.images) ? brief.images : [];
+  images.forEach((image, index) => {
+    if (
+      !image ||
+      !String(image.id ?? '').trim() ||
+      !String(image.name ?? '').trim() ||
+      !PROMPT_IMAGE_ROLES.includes(image.role)
+    ) {
+      issues.push(`第 ${index + 1} 张商品图缺少编号、文件名或角色，请重新上传`);
+    }
+  });
+  const points = Array.isArray(payload?.selectedSellingPoints) ? payload.selectedSellingPoints : [];
+  if (!points.length) issues.push('至少选择 1 条卖点');
+  if (points.length > 6) issues.push('最多选择 6 条卖点');
+  points.forEach((point, index) => {
+    if (!String(point?.text ?? '').trim()) issues.push(`第 ${index + 1} 条卖点是空的`);
+    if (!String(point?.dimensionKey ?? '').trim()) issues.push(`第 ${index + 1} 条卖点缺少维度`);
+    if (Array.isArray(point?.evidenceIds) && point.evidenceIds.some((id) => typeof id !== 'string')) {
+      issues.push(`第 ${index + 1} 条卖点的参考图编号不合法`);
+    }
+  });
+  if (!String(payload?.templateId ?? '').trim()) issues.push('模板版本缺失，请刷新页面后重试');
+  const unitKeys = Array.isArray(payload?.unitKeys) ? payload.unitKeys : [];
+  if (!unitKeys.length) issues.push('至少保留 1 个图位参与提示词生成');
+  if (unitKeys.length > 50) issues.push('参与提示词生成的图位过多，请减少后重试');
+  issues.push(...strategyContractIssues(payload?.strategy, expectedUnits));
+  return issues;
+}
+
+/**
+ * 生成提示词。
+ *
+ * `options.unitKeys` 只补生成指定图位，用于「部分失败」后补齐缺失提示词；其余图位已编译的
+ * 提示词保持不动。任何失败都会写入 `state.promptError` 并在第 5 步常驻展示，
+ * 不再只弹一条 3 秒 toast 了事。
+ */
+async function generatePrompts(options = {}) {
   if (!state.planResult?.strategy) return;
-  const unitKeys = participatingUnitKeys();
+  if (!ensureTextModelReady()) return;
+  const onlyKeys = Array.isArray(options.unitKeys) && options.unitKeys.length
+    ? [...new Set(options.unitKeys)]
+    : null;
+  const unitKeys = onlyKeys ?? participatingUnitKeys();
   if (!unitKeys.length) {
     showToast('先在图位确认里勾选至少一个参与提示词生成的图位', true);
     return;
@@ -3155,24 +3534,42 @@ async function generatePrompts() {
     showToast(error.message || '策略读取失败', true);
     return;
   }
-  const strategyIssues = validateStrategyForPrompts(strategy);
-  if (strategyIssues.length) {
-    state.strategyError = `视觉策略不完整：${strategyIssues.join('；')}`;
-    showToast(state.strategyError, true);
+  const points = selectedPoints();
+  const payload = {
+    brief: buildBrief(),
+    templateId: state.catalog.template.id,
+    selectedSellingPoints: points.map((point) => ({
+      text: point.text,
+      dimensionKey: point.dimensionKey,
+      evidenceIds: point.evidenceIds,
+    })),
+    strategy: sanitizeStrategyForRequest(strategy),
+    unitKeys,
+    textMode: state.textInImage ? 'baked' : 'overlay',
+  };
+  if (onlyKeys && state.planResult.contents?.length) payload.existingContents = state.planResult.contents;
+  const requestIssues = promptRequestIssues(payload, expectedStrategyUnits(unitKeys));
+  if (requestIssues.length) {
+    state.promptError = `提示词生成前检查未通过：${requestIssues.join('；')}`;
+    showToast(state.promptError, true);
     render();
     return;
   }
-  const points = selectedPoints();
   const advance = state.step < 5;
+  const selectionBefore = { ...state.promptSelection };
+  state.promptError = null;
   state.busy = true;
   state.promptsLoading = true;
-  state.progressText = 'AI 正在按策略写每张图的画面内容…';
+  state.progressText = onlyKeys
+    ? `AI 正在补齐 ${onlyKeys.length} 个图位的画面内容…`
+    : 'AI 正在按策略写每张图的画面内容…';
   if (advance) {
     state.step = 5;
     state.maxStep = Math.max(state.maxStep, 5);
   }
   updateChrome();
   render();
+  let finished = false;
   try {
     const mergeCompiled = (incoming) => {
       const current = state.planResult?.compiled;
@@ -3180,20 +3577,14 @@ async function generatePrompts() {
       for (const prompt of incoming?.prompts ?? []) prompts.set(prompt.unitKey, prompt);
       return { ...(current ?? {}), ...(incoming ?? {}), prompts: [...prompts.values()] };
     };
+    const mergeContents = (incoming) => {
+      const contents = new Map((state.promptContents ?? []).map((content) => [content.unitKey, content]));
+      for (const content of incoming ?? []) contents.set(content.unitKey, content);
+      return [...contents.values()];
+    };
     await streamNdjson(
       '/api/prompts/stream',
-      {
-        brief: buildBrief(),
-        templateId: state.catalog.template.id,
-        selectedSellingPoints: points.map((point) => ({
-          text: point.text,
-          dimensionKey: point.dimensionKey,
-          evidenceIds: point.evidenceIds,
-        })),
-        strategy,
-        unitKeys,
-        textMode: state.textInImage ? 'baked' : 'overlay',
-      },
+      payload,
       (event) => {
         if (event.type === 'init') {
           if (state.planResult) {
@@ -3202,33 +3593,54 @@ async function generatePrompts() {
           return;
         }
         if (event.type === 'partial') {
-          const contentMap = new Map((state.promptContents ?? []).map((content) => [content.unitKey, content]));
-          for (const content of event.contents ?? []) contentMap.set(content.unitKey, content);
-          state.promptContents = [...contentMap.values()];
+          const contents = mergeContents(event.contents);
+          state.promptContents = contents;
           state.planResult = {
             ...(state.planResult ?? {}),
-            contents: state.promptContents,
+            contents,
             compiled: mergeCompiled(event.compiled),
           };
-          state.promptSelection = initPromptSelection(state.planResult);
+          state.promptSelection = {
+            ...initPromptSelection(state.planResult),
+            ...(onlyKeys ? selectionBefore : {}),
+          };
           render();
           return;
         }
         if (event.type === 'done') {
-          state.planResult = {
-            plan: event.plan,
-            strategy: event.strategy,
-            gate: event.gate,
-            issues: event.issues,
-            compiled: event.compiled,
-            contents: event.contents,
-            suiteId: event.suiteId,
-          };
-          state.textInImage = event.compiled?.prompts?.some((prompt) => prompt.textMode === 'baked') ?? false;
-          state.strategyDraft = JSON.parse(JSON.stringify(event.strategy));
-          state.promptContents = event.contents ?? [];
-          state.ruleDraft = event.strategy.source === 'rule';
-          state.promptSelection = initPromptSelection(state.planResult);
+          finished = true;
+          if (onlyKeys) {
+            // 只补部分图位：保留已编译的其它提示词和用户勾选。
+            const contents = mergeContents(event.contents);
+            state.planResult = {
+              ...state.planResult,
+              plan: event.plan ?? state.planResult?.plan,
+              strategy: event.strategy ?? state.planResult?.strategy,
+              gate: event.gate ?? state.planResult?.gate,
+              issues: event.issues ?? state.planResult?.issues,
+              compiled: mergeCompiled(event.compiled),
+              contents,
+              ...(event.suiteId ? { suiteId: event.suiteId } : {}),
+            };
+            state.promptContents = contents;
+            state.promptSelection = { ...initPromptSelection(state.planResult), ...selectionBefore };
+          } else {
+            state.planResult = {
+              plan: event.plan,
+              strategy: event.strategy,
+              gate: event.gate,
+              issues: event.issues,
+              compiled: event.compiled,
+              contents: event.contents,
+              suiteId: event.suiteId,
+            };
+            state.textInImage = event.compiled?.prompts?.some((prompt) => prompt.textMode === 'baked') ?? false;
+            state.strategyDraft = JSON.parse(JSON.stringify(event.strategy));
+            state.promptContents = event.contents ?? [];
+            state.ruleDraft = event.strategy.source === 'rule';
+            state.promptSelection = initPromptSelection(state.planResult);
+          }
+          state.promptError = null;
           state.compiledStale = false;
           state.unitBatchMode = false;
           state.composeLayouts = {};
@@ -3236,15 +3648,25 @@ async function generatePrompts() {
           state.tab = 'main';
           state.step = 5;
           state.maxStep = Math.max(state.maxStep, 5);
-          showToast(event.strategy.source === 'rule' ? '已生成规则草稿（AI 未参与）' : '提示词已生成，可以逐张查看');
+          const coverage = promptCoverageIssue();
+          const fromRule = state.planResult?.strategy?.source === 'rule';
+          const doneMessage = coverage
+            ? `提示词只完成了部分图位：${coverage}`
+            : onlyKeys
+              ? `已补齐 ${onlyKeys.length} 个图位的提示词`
+              : fromRule ? '已生成规则草稿（AI 未参与）' : '提示词已生成，可以逐张查看';
+          showToast(doneMessage, Boolean(coverage));
           render();
         }
       },
     );
+    if (!finished && !state.promptError) {
+      // 流被中断（断网、进程被杀）时既没有 done 也没有 error，必须显性提示，不能静默停在半套。
+      state.promptError = '提示词生成没有正常结束（连接中断或服务未返回结果），已完成的图位仍可查看';
+    }
   } catch (error) {
-    state.strategyError = error.message;
-    showToast(error.message || '提示词生成失败', true);
-    render();
+    state.promptError = error.message || '提示词生成失败';
+    showToast(state.promptError, true);
   } finally {
     state.busy = false;
     state.promptsLoading = false;
@@ -3253,6 +3675,17 @@ async function generatePrompts() {
     render();
   }
 }
+
+/** 只补生成缺失的图位，用于「部分失败」后的恢复。 */
+async function retryMissingPrompts() {
+  const missing = missingPromptUnits();
+  if (!missing.length) {
+    showToast('所有参与生成的图位都已有提示词');
+    return;
+  }
+  await generatePrompts({ unitKeys: missing.map((unit) => unit.key) });
+}
+
 
 async function proceedToPrompts() {
   const keys = participatingUnitKeys();
@@ -3277,6 +3710,7 @@ function setBatchParticipation(kind, value) {
 
 async function rewriteSinglePrompt(unitKey) {
   if (!state.planResult?.strategy || !state.planResult?.compiled) return;
+  if (!ensureTextModelReady()) return;
   let strategy;
   try {
     strategy = readStrategyForm();
@@ -3284,25 +3718,33 @@ async function rewriteSinglePrompt(unitKey) {
     strategy = state.planResult.strategy;
   }
   const points = selectedPoints();
+  const payload = {
+    brief: buildBrief(),
+    templateId: state.catalog.template.id,
+    selectedSellingPoints: points.map((point) => ({
+      text: point.text,
+      dimensionKey: point.dimensionKey,
+      evidenceIds: point.evidenceIds,
+    })),
+    strategy: sanitizeStrategyForRequest(strategy),
+    unitKeys: [unitKey],
+    existingContents: state.planResult.contents ?? [],
+    textMode: state.textInImage ? 'baked' : 'overlay',
+  };
+  const requestIssues = promptRequestIssues(payload, expectedStrategyUnits([unitKey]));
+  if (requestIssues.length) {
+    state.strategyError = `提示词生成前检查未通过：${requestIssues.join('；')}`;
+    showToast(state.strategyError, true);
+    render();
+    return;
+  }
   state.busy = true;
   state.progressText = '正在重写这张图的画面内容…';
   updateChrome();
   try {
     const result = await api('/api/prompts', {
       method: 'POST',
-      body: JSON.stringify({
-        brief: buildBrief(),
-        templateId: state.catalog.template.id,
-        selectedSellingPoints: points.map((point) => ({
-          text: point.text,
-          dimensionKey: point.dimensionKey,
-          evidenceIds: point.evidenceIds,
-        })),
-        strategy,
-        unitKeys: [unitKey],
-        existingContents: state.planResult.contents ?? [],
-        textMode: state.textInImage ? 'baked' : 'overlay',
-      }),
+      body: JSON.stringify(payload),
     });
     state.planResult = {
       ...state.planResult,
@@ -3421,6 +3863,7 @@ function resetAll() {
   state.planResult = null;
   state.strategyDraft = null;
   state.promptContents = [];
+  state.promptError = null;
   state.strategyError = null;
   state.ruleDraft = false;
   state.promptSelection = {};
@@ -4323,6 +4766,7 @@ async function regenerateImage(unitKey, overrides = {}) {
 }
 
 async function generateImages() {
+  if (!ensureImageModelReady()) return;
   if (!state.planResult?.compiled) {
     showToast('先生成策略再生成图片', true);
     return;
@@ -4333,6 +4777,15 @@ async function generateImages() {
   }
   if (state.jobActive) {
     showToast('已有生成任务进行中', true);
+    return;
+  }
+  // 提示词只生成了一部分时，compiled.prompts 里根本没有缺失图位，勾选和计费都会静默少几张。
+  // 这里按「参与生成的图位」兜底校验，缺任何一张都阻止生图并回到提示词页。
+  const missingPrompts = missingPromptUnits();
+  if (missingPrompts.length) {
+    showToast(`还有 ${missingPrompts.length} 个图位没有提示词，已阻止生图；请先补齐提示词`, true);
+    if (state.step !== 5) await goStep(5);
+    render();
     return;
   }
   ensurePromptSelection();
@@ -4499,7 +4952,7 @@ async function exportSuite() {
     const blob = await apiBlob('/api/export', {
       method: 'POST',
       body: JSON.stringify({
-        productName: state.product.name || 'ec-listing-foundry',
+        productName: state.product.name || 'ListingFoundry',
         files,
         ...(marketing ? { marketing } : {}),
       }),
@@ -4507,7 +4960,7 @@ async function exportSuite() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${state.product.name || 'ec-listing-foundry'}-套图.zip`;
+    a.download = `${state.product.name || 'ListingFoundry'}-套图.zip`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -4532,6 +4985,19 @@ document.addEventListener('input', (event) => {
 
   if (target.dataset.composeField && state.composeEditor.open) {
     updateComposeBlockField(target, { rerender: false });
+    return;
+  }
+  if (target.dataset.settingBodyFont !== undefined || target.dataset.settingTitleFont !== undefined) {
+    const isBody = target.dataset.settingBodyFont !== undefined;
+    const min = isBody ? 12 : 16;
+    const max = isBody ? 20 : 36;
+    const value = Number(target.value);
+    if (Number.isFinite(value) && value >= min && value <= max) {
+      if (isBody) appSettings.bodyFontSize = Math.round(value);
+      else appSettings.titleFontSize = Math.round(value);
+      applyFontSize();
+      saveSettings();
+    }
     return;
   }
   if (target.dataset.field) {
@@ -4710,6 +5176,18 @@ document.addEventListener('change', async (event) => {
     applyDefaultsIfPristine();
     return;
   }
+  if (target.dataset.settingBodyFont !== undefined || target.dataset.settingTitleFont !== undefined) {
+    const isBody = target.dataset.settingBodyFont !== undefined;
+    const next = isBody
+      ? clampFontSize(target.value, DEFAULT_SETTINGS.bodyFontSize, 12, 20)
+      : clampFontSize(target.value, DEFAULT_SETTINGS.titleFontSize, 16, 36);
+    if (isBody) appSettings.bodyFontSize = next;
+    else appSettings.titleFontSize = next;
+    target.value = String(next);
+    applyFontSize();
+    saveSettings();
+    return;
+  }
   if (target.dataset.settingMaxMain !== undefined) {
     appSettings.maxMain = clampSettingNumber(target.value, DEFAULT_SETTINGS.maxMain);
     appSettings.mainScope = 'limit';
@@ -4735,6 +5213,7 @@ document.addEventListener('change', async (event) => {
     const previousProvider = target.dataset.previousProvider;
     const profile = modelProviderProfile('text', provider);
     const label = TEXT_MODEL_PROVIDERS.find(([value]) => value === provider)?.[1] ?? provider;
+    setModelProviderInputsDisabled('text', provider === 'none');
     const reasoning = document.querySelector('[data-model-text-reasoning]');
     if (reasoning) {
       const previous = reasoning.value;
@@ -4789,12 +5268,18 @@ document.addEventListener('change', async (event) => {
     const provider = target.value;
     const profile = modelProviderProfile('image', provider);
     const label = IMAGE_MODEL_PROVIDERS.find(([value]) => value === provider)?.[1] ?? provider;
+    setModelProviderInputsDisabled('image', provider === 'none');
     const arkField = document.querySelector('[data-ark-plan-field="image"]');
     const arkNote = document.querySelector('[data-ark-plan-note="image"]');
     const resolutionField = document.querySelector('[data-image-resolution-field]');
     if (arkField) arkField.hidden = provider !== 'ark';
     if (arkNote) arkNote.hidden = provider !== 'ark';
     if (resolutionField) resolutionField.hidden = !IMAGE_RESOLUTION_OPTIONS[provider];
+    if (provider === 'none') {
+      setModelKeyPlaceholder('image', provider, profile);
+      showToast('已切换为不使用图片模型，保存后生效');
+      return;
+    }
     const resolutionSelect = document.querySelector('[data-model-image-resolution]');
     if (resolutionSelect) {
       const options = IMAGE_RESOLUTION_OPTIONS[provider] ?? [['', '自动（由模型决定）']];
@@ -4995,9 +5480,9 @@ document.addEventListener('click', async (event) => {
     render();
   }
   if (action === 'reset-settings') resetSettings();
-  if (action === 'save-model-settings') await saveModelSettingsFromForm();
+  if (action === 'save-model-settings') await saveModelSettingsFromForm(target.dataset.modelScope || 'all');
   if (action === 'reload-model-settings') await loadModelConfig(true);
-  if (action === 'test-model-connectivity') await testModelConnectivity();
+  if (action === 'test-model-connectivity') await testModelConnectivity(target.dataset.modelScope || 'all');
   if (action === 'reset-model-settings') await resetModelSettings();
   if (action === 'reload-system-info') await loadSystemInfo(true);
   if (action === 'reload-network-settings') await loadNetworkConfig(true);
@@ -5044,6 +5529,7 @@ document.addEventListener('click', async (event) => {
   if (action === 'generate-strategy') await generateStrategy();
   if (action === 'regenerate-strategy') await generateStrategy();
   if (action === 'generate-prompts') await generatePrompts();
+  if (action === 'retry-missing-prompts') await retryMissingPrompts();
   if (action === 'regenerate-prompts') await generatePrompts();
   if (action === 'toggle-batch') {
     state.unitBatchMode = !state.unitBatchMode;
@@ -5326,9 +5812,11 @@ function installImageFallback() {
 async function boot() {
   try {
     state.catalog = await api('/api/catalog');
+    applyProductionDefaults();
     state.product.categoryKey = defaultCategoryKey();
     state.product.platformKey = defaultPlatformKey();
     applyTheme();
+    applyFontSize();
     updateTopClock();
     setInterval(updateTopClock, 1000);
     setInterval(applyTheme, 60_000);
@@ -5337,6 +5825,16 @@ async function boot() {
     // 「是否输出高清图片」是否展示取决于生图分辨率档位，先把模型配置取回来；失败时按「自动」处理。
     void loadModelConfig().then(() => {
       if (state.step === 4) render();
+      if (modelConfigUsable()) return;
+      state.modelConfigNotice = {
+        error: true,
+        label: '需要配置模型',
+        text: '请先配置或从备份导入文本模型与生图模型，保存后再开始使用。',
+      };
+      render();
+      if (isProductionMode()) {
+        showToast('首次使用请先配置模型与密钥，或从备份导入', true);
+      }
     });
 
     const params = new URLSearchParams(window.location.search);

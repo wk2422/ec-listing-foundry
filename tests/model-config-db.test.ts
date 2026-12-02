@@ -297,29 +297,104 @@ test('DeepSeek 配置保留 reasoning_effort 并注入运行时', async () => {
   assert.equal(runtime.LLM_REASONING_EFFORT, 'max');
 });
 
-test('重置模型配置清空数据库记录与本地加密文件', async () => {
+test('重置模型配置为「不使用文本/图片模型」并清空所有 Key', async () => {
   process.env.ECOM_CONFIG_SECRET = 'test-secret';
   withDb();
   await saveModelConfig(input('sk-reset'), {});
   assert.equal((await getPublicModelConfig({})).text.hasKey, true);
 
   const after = await resetModelConfig({});
+  assert.equal(after.text.provider, 'none');
+  assert.equal(after.image.provider, 'none');
   assert.equal(after.text.hasKey, false);
   assert.equal(after.image.hasKey, false);
+  assert.equal(after.ready, false);
+  assert.equal(after.textReady, false);
+  assert.equal(after.imageReady, false);
   const row = getDb().prepare("SELECT key FROM app_configs WHERE key = 'model-config'").get();
-  assert.equal(row, undefined);
+  assert.equal(row?.key, 'model-config');
+  const runtime = await getRuntimeModelEnv({});
+  assert.equal(runtime.ECOM_LLM_PROVIDER, 'none');
+  assert.equal(runtime.ECOM_IMAGE_PROVIDER, 'none');
 });
 
-test('数据库不可用时重置会删除本地加密模型文件', async () => {
+test('数据库不可用时重置也会写入显式「不使用」配置，避免回落到旧 Key', async () => {
   process.env.ECOM_CONFIG_SECRET = 'test-secret';
   configureRuntime({ dataRoot: tempDir() });
   await saveModelConfig(input('sk-local-reset'), {});
   assert.equal(existsSync(configFilePath('models.enc')), true);
 
   const after = await resetModelConfig({});
-  assert.equal(existsSync(configFilePath('models.enc')), false);
+  assert.equal(existsSync(configFilePath('models.enc')), true);
+  assert.equal(after.text.provider, 'none');
+  assert.equal(after.image.provider, 'none');
   assert.equal(after.text.hasKey, false);
   assert.equal(after.image.hasKey, false);
+});
+
+test('按 scope 只保存文本或生图，另一侧保持原配置', async () => {
+  process.env.ECOM_CONFIG_SECRET = 'test-secret';
+  withDb();
+  await saveModelConfig({
+    text: { provider: 'deepseek', baseUrl: '', model: 'deepseek-flash', apiKey: 'sk-text-old', reasoningEffort: 'none' },
+    image: { provider: 'sensenova', baseUrl: '', model: 'sensenova-u1.6-lite', apiKey: 'img-old', resolution: '' },
+  }, {});
+
+  const textOnly = await saveModelConfig({
+    scope: 'text',
+    text: { provider: 'deepseek', baseUrl: '', model: 'deepseek-v4-pro', apiKey: 'sk-text-new', reasoningEffort: 'high' },
+    image: { provider: 'openai', baseUrl: '', model: '', apiKey: '', resolution: '' },
+  }, {});
+  assert.equal(textOnly.text.model, 'deepseek-v4-pro');
+  assert.equal(textOnly.image.model, 'sensenova-u1.6-lite');
+
+  let runtime = await getRuntimeModelEnv({});
+  assert.equal(runtime.LLM_DEEPSEEK_CHAT_MODEL, 'deepseek-v4-pro');
+  assert.equal(runtime.LLM_DEEPSEEK_API_KEY, 'sk-text-new');
+  assert.equal(runtime.IMAGE_SENSENOVA_API_KEY, 'img-old');
+
+  const imageOnly = await saveModelConfig({
+    scope: 'image',
+    text: { provider: 'openai', baseUrl: '', model: '', apiKey: '', reasoningEffort: 'none' },
+    image: { provider: 'task', baseUrl: 'https://task.example', model: 'gpt-image-2', apiKey: 'img-new', resolution: '2k' },
+  }, {});
+  assert.equal(imageOnly.text.model, 'deepseek-v4-pro');
+  assert.equal(imageOnly.image.provider, 'task');
+  assert.equal(imageOnly.image.model, 'gpt-image-2');
+
+  runtime = await getRuntimeModelEnv({});
+  assert.equal(runtime.LLM_DEEPSEEK_API_KEY, 'sk-text-new');
+  assert.equal(runtime.IMAGE_TASK_API_KEY, 'img-new');
+  assert.equal(runtime.IMAGE_SENSENOVA_API_KEY, undefined);
+});
+
+test('生产环境没有保存配置时默认不启用文本与生图模型', async () => {
+  configureRuntime({ dataRoot: tempDir() });
+  const config = await getPublicModelConfig({ ECOM_ENV: 'production' });
+  assert.equal(config.text.provider, 'none');
+  assert.equal(config.image.provider, 'none');
+  assert.equal(config.textReady, false);
+  assert.equal(config.imageReady, false);
+  assert.equal(config.ready, false);
+  assert.equal(config.text.hasKey, false);
+  assert.equal(config.image.hasKey, false);
+});
+
+test('显式保存「不使用图片模型」不会回落到默认生图提供方，也不保留旧 Key', async () => {
+  process.env.ECOM_CONFIG_SECRET = 'test-secret';
+  withDb();
+  await saveModelConfig(input('sk-image-old'), {});
+  const saved = await saveModelConfig({
+    text: { provider: 'deepseek', baseUrl: '', model: '', apiKey: 'sk-text', reasoningEffort: 'none' },
+    image: { provider: 'none', baseUrl: '', model: '', apiKey: '', resolution: '' },
+  }, {});
+  assert.equal(saved.image.provider, 'none');
+  assert.equal(saved.image.hasKey, false);
+  assert.equal(saved.image.model, '');
+  assert.equal(saved.image.resolution, '');
+
+  const env = await getRuntimeModelEnv({});
+  assert.equal(env.ECOM_IMAGE_PROVIDER, 'none');
 });
 
 test('本地加密配置在数据库可用后可读，保存后迁移到数据库', async () => {

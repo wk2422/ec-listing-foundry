@@ -1,4 +1,4 @@
-import { parseSizePixels, type FetchLike } from './http.js';
+import { checkImageEndpointConnectivity, parseSizePixels, type FetchLike } from './http.js';
 import { createProxyFetch, parseProxyUrl } from './tunnel.js';
 import type {
   ImageEnv,
@@ -66,6 +66,7 @@ export function createSenseNovaImageClient(config: SenseNovaImageConfig): ImageP
     id: 'sensenova',
     model: config.model,
     supportsReferenceImages: true,
+    checkConnectivity: () => checkImageEndpointConnectivity('sensenova', baseUrl, config.apiKey, fetchImpl),
     async generate(request: ImageGenerateRequest): Promise<ImageGenerateResult> {
       const referenceImages = (request.referenceImages ?? [])
         .filter((url) => typeof url === 'string' && (url.startsWith('data:image/') || /^https?:\/\//.test(url)))

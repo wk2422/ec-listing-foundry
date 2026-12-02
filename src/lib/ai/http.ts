@@ -1,5 +1,13 @@
 import { createProxyFetch } from './tunnel.js';
-import type { ImageProvider, ImageProviderId, ImageRatio, ImageGenerateRequest, ImageGenerateResult, ProxyConfig } from './types.js';
+import type {
+  ImageConnectivityResult,
+  ImageGenerateRequest,
+  ImageGenerateResult,
+  ImageProvider,
+  ImageProviderId,
+  ImageRatio,
+  ProxyConfig,
+} from './types.js';
 
 export interface OpenAICompatibleImageConfig {
   baseUrl: string;
@@ -28,6 +36,75 @@ export type FetchLike = (url: string, init?: Record<string, unknown>) => Promise
 
 function defaultFetch(): FetchLike {
   return globalThis.fetch as unknown as FetchLike;
+}
+
+/**
+ * 轻量连通性检查：只请求 /models，不触发任何生图任务。
+ * 优先用配置的 baseUrl，404/405 时回退到 origin/models（部分中转站把模型列表放在根路径）。
+ */
+export async function checkImageEndpointConnectivity(
+  id: ImageProviderId,
+  baseUrl: string,
+  apiKey: string,
+  fetchImpl: FetchLike,
+  signal?: AbortSignal,
+): Promise<ImageConnectivityResult> {
+  const started = Date.now();
+  const base = baseUrl.replace(/\/+$/, '');
+  const candidates = [`${base}/models`];
+  try {
+    const originModels = `${new URL(base).origin}/models`;
+    if (!candidates.includes(originModels)) candidates.push(originModels);
+  } catch {
+    // 非法 URL 交给请求阶段报错
+  }
+
+  let lastStatus = 0;
+  let lastMessage = '';
+  for (const url of candidates) {
+    try {
+      const response = await fetchImpl(url, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${apiKey}` },
+        signal: signal ?? AbortSignal.timeout(15_000),
+      });
+      const latencyMs = Date.now() - started;
+      if (response.ok) {
+        return { ok: true, status: response.status, latencyMs, message: '端点连接成功，API Key 可用' };
+      }
+      const text = await response.text().catch(() => '');
+      lastStatus = response.status;
+      lastMessage = text.slice(0, 200);
+      if (response.status === 404 || response.status === 405) continue;
+      if (response.status === 401 || response.status === 403) {
+        return {
+          ok: false,
+          status: response.status,
+          latencyMs,
+          message: id === 'ark'
+            ? '端点可达，但该接入方式不接受 /models 校验（401/403）；请用实际生图确认 Key'
+            : 'API Key 无效或无权限（401/403）',
+        };
+      }
+      return {
+        ok: false,
+        status: response.status,
+        latencyMs,
+        message: `连接检查失败（${response.status}）：${lastMessage}`,
+      };
+    } catch (error) {
+      lastStatus = 0;
+      lastMessage = error instanceof Error ? error.message : String(error);
+    }
+  }
+  return {
+    ok: false,
+    ...(lastStatus ? { status: lastStatus } : {}),
+    latencyMs: Date.now() - started,
+    message: lastStatus
+      ? `端点可达，但提供方不支持 /models 校验（${lastStatus}）；请用实际生图确认 Key`
+      : `连接失败：${lastMessage}`,
+  };
 }
 
 /** 生成记录里的元信息：账单需要实际尺寸与参考图张数才能按像素档位或 AFP 计费。 */
@@ -75,6 +152,7 @@ export function createOpenAICompatibleImageProvider(
     id,
     model: config.model,
     supportsReferenceImages: Boolean(config.supportsReferenceImages),
+    checkConnectivity: () => checkImageEndpointConnectivity(id, config.baseUrl, config.apiKey, fetchImpl),
     async generate(request: ImageGenerateRequest): Promise<ImageGenerateResult> {
       const size = request.hdImages
         ? config.hdSizeFor?.(request.ratio) ?? config.sizeFor(request.ratio)

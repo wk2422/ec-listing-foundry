@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, test } from 'node:test';
 
-import { openDatabase, closeDatabase, getDb, isDbAvailable } from '../src/lib/db/driver.js';
+import { openDatabase, closeDatabase, getDb, isDbAvailable, type SqliteConnection } from '../src/lib/db/driver.js';
 import { appliedMigrations, migrate } from '../src/lib/db/migrate.js';
 
 const MIGRATIONS = path.resolve('data', 'db', 'migrations');
@@ -29,7 +29,7 @@ function freshDb(): string {
   return file;
 }
 
-function tableNames(db: DatabaseSync): string[] {
+function tableNames(db: SqliteConnection): string[] {
   return db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
     .all()

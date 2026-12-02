@@ -21,7 +21,9 @@ import {
 } from '../plan/resolve.js';
 import { checkReadiness } from './gate.js';
 import {
+  describePromptIssues,
   MarketingRequestSchema,
+  promptStrategyIssues,
   PromptRequestSchema,
   RuleDraftRequestSchema,
   StrategyRequestSchema,
@@ -30,6 +32,7 @@ import {
   type ProductBrief,
   type PromptContent,
   type PromptRequest,
+  type PromptStrategyUnitMeta,
   type RuleDraftRequest,
   type StrategyRequest,
   type VisualStrategy,
@@ -112,6 +115,33 @@ function planFor(catalog: Catalog, request: StrategyRequest | PromptRequest | Ru
     templateId: request.templateId,
     ...(request.subCategory ? { subCategory: request.subCategory } : {}),
   });
+}
+
+/** 请求里要生成提示词的图位；为空表示全部图位。 */
+function planUnitMetas(plan: ResolvedPlan, unitKeys?: string[]): PromptStrategyUnitMeta[] {
+  const all = [...plan.main.order, ...plan.detail.order].map((unit) => ({
+    unitKey: unit.key,
+    role: unit.role,
+    name: unit.name,
+  }));
+  if (!unitKeys?.length) return all;
+  const wanted = new Set(unitKeys);
+  return all.filter((unit) => wanted.has(unit.unitKey));
+}
+
+/**
+ * 提示词生成前检查「可编辑」的视觉策略是否覆盖了本轮要生成的图位。
+ * 不覆盖时给出中文提示，而不是等到编译阶段报“提示词请求数据不完整”。
+ */
+function assertStrategyCoversRequest(strategy: unknown, plan: ResolvedPlan, unitKeys?: string[]): void {
+  const issues = promptStrategyIssues(strategy, planUnitMetas(plan, unitKeys));
+  if (issues.length) {
+    throw new PlanRequestError(
+      '视觉策略不完整，请返回视觉风格页确认或重新生成',
+      'INCOMPLETE_STRATEGY',
+      issues,
+    );
+  }
 }
 
 function gateFor(request: {
@@ -241,9 +271,9 @@ export async function createPrompts(
   const parsed = PromptRequestSchema.safeParse(input);
   if (!parsed.success) {
     throw new PlanRequestError(
-      '提示词请求不合法',
+      '提示词请求数据不完整',
       'INVALID_PROMPT_REQUEST',
-      parsed.error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`),
+      describePromptIssues(parsed.error.issues),
     );
   }
   const request = parsed.data;
@@ -251,6 +281,7 @@ export async function createPrompts(
   const plan = planFor(catalog, request);
   const gate = gateFor(request);
   assertReady(gate);
+  assertStrategyCoversRequest(request.strategy, plan, request.unitKeys);
 
   const provider = options.llmProvider;
   if (!provider) {
@@ -324,9 +355,9 @@ export async function streamPrompts(
   const parsed = PromptRequestSchema.safeParse(input);
   if (!parsed.success) {
     throw new PlanRequestError(
-      '提示词请求不合法',
+      '提示词请求数据不完整',
       'INVALID_PROMPT_REQUEST',
-      parsed.error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`),
+      describePromptIssues(parsed.error.issues),
     );
   }
   const request = parsed.data;
@@ -334,6 +365,7 @@ export async function streamPrompts(
   const plan = planFor(catalog, request);
   const gate = gateFor(request);
   assertReady(gate);
+  assertStrategyCoversRequest(request.strategy, plan, request.unitKeys);
   const provider = options.llmProvider;
   if (!provider) {
     throw new PlanRequestError(

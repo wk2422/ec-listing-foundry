@@ -13,10 +13,10 @@ import { applyNetworkEnv, getEffectiveNetworkConfig } from './network-config.js'
 import { configFilePath, decryptValue, encryptValue, readEncryptedFile, writeEncryptedFile } from './secure-store.js';
 
 export type TextProviderSettingId = 'deepseek' | 'sensenova' | 'openai' | 'proxy' | 'ark' | 'none';
-export type ImageProviderSettingId = 'task' | 'proxy' | 'openai' | 'ark' | 'sensenova';
+export type ImageProviderSettingId = 'task' | 'proxy' | 'openai' | 'ark' | 'sensenova' | 'none';
 
 const TEXT_PROVIDERS: TextProviderSettingId[] = ['deepseek', 'sensenova', 'openai', 'proxy', 'ark', 'none'];
-const IMAGE_PROVIDERS: ImageProviderSettingId[] = ['task', 'proxy', 'openai', 'ark', 'sensenova'];
+const IMAGE_PROVIDERS: ImageProviderSettingId[] = ['task', 'proxy', 'openai', 'ark', 'sensenova', 'none'];
 
 /** 火山方舟的三种接入方式；仅作为配置预设，适配器仍只消费 OpenAI 兼容的 baseUrl/model/key。 */
 export type ArkPlan = 'standard' | 'coding' | 'agent';
@@ -56,7 +56,7 @@ const TextModelInputSchema = z.object({
 });
 
 const ImageModelInputSchema = z.object({
-  provider: z.enum(['task', 'proxy', 'openai', 'ark', 'sensenova']),
+  provider: z.enum(['task', 'proxy', 'openai', 'ark', 'sensenova', 'none']),
   arkPlan: z.enum(['standard', 'coding', 'agent']).optional(),
   baseUrl: z.string().max(500).default(''),
   model: z.string().max(200).default(''),
@@ -65,11 +65,13 @@ const ImageModelInputSchema = z.object({
 });
 
 export const SaveModelConfigSchema = z.object({
+  /** 保存范围：只保存文本、只保存生图，或两侧一起保存。 */
+  scope: z.enum(['all', 'text', 'image']).optional().default('all'),
   text: TextModelInputSchema,
   image: ImageModelInputSchema,
 });
 
-export type SaveModelConfigInput = z.infer<typeof SaveModelConfigSchema>;
+export type SaveModelConfigInput = z.input<typeof SaveModelConfigSchema>;
 
 /** 整库备份恢复时的严格校验，避免任意 JSON 被直接写入配置存储。 */
 const StoredTextConfigSchema = z.object({
@@ -82,7 +84,7 @@ const StoredTextConfigSchema = z.object({
 }).strict();
 
 const StoredImageConfigSchema = z.object({
-  provider: z.enum(['task', 'proxy', 'openai', 'ark', 'sensenova']),
+  provider: z.enum(['task', 'proxy', 'openai', 'ark', 'sensenova', 'none']),
   arkPlan: z.enum(['standard', 'coding', 'agent']),
   baseUrl: z.string().max(500),
   model: z.string().max(200),
@@ -193,6 +195,10 @@ function trim(value: string | undefined): string {
   return String(value ?? '').trim();
 }
 
+function isProductionEnv(env: NodeJS.ProcessEnv): boolean {
+  return env.ECOM_ENV === 'production' || env.NODE_ENV === 'production';
+}
+
 function textProviderFromEnv(env: NodeJS.ProcessEnv): TextProviderSettingId {
   const explicit = env.ECOM_LLM_PROVIDER;
   if (explicit === 'none') return 'none';
@@ -217,8 +223,9 @@ function imageProviderFromEnv(env: NodeJS.ProcessEnv): ImageProviderSettingId {
   if (env.IMAGE_OPENAI_API_KEY || env.OPENAI_API_KEY) return 'openai';
   if (env.IMAGE_ARK_API_KEY || env.ARK_API_KEY) return 'ark';
   if (env.IMAGE_SENSENOVA_API_KEY || env.SENSENOVA_API_KEY) return 'sensenova';
-  // 没有可用环境变量时回退到显式默认提供方，不再返回“自动选择”。
-  return 'ark';
+  // 生产环境（打包版）默认不配置生图模型，首次使用由界面引导用户配置；
+  // 开发/CLI 环境保留方舟默认面板，方便本地联调。
+  return isProductionEnv(env) ? 'none' : 'ark';
 }
 
 function textProviderDefaults(
@@ -356,16 +363,17 @@ function publicGroup(
   storedSource: 'database' | 'local' | null,
   profiles: PublicProviderProfile[],
 ): PublicModelGroup {
-  const key = value.apiKey || envKey;
+  const disabled = value.provider === 'none';
+  const key = disabled ? '' : value.apiKey || envKey;
   return {
     provider: value.provider,
     arkPlan: value.arkPlan ?? arkPlanFromBaseUrl(value.baseUrl),
-    baseUrl: value.baseUrl,
-    model: value.model,
+    baseUrl: disabled ? '' : value.baseUrl,
+    model: disabled ? '' : value.model,
     hasKey: Boolean(key),
     keyHint: maskKey(key),
-    keySource: value.apiKey ? 'saved' : envKey ? 'env' : 'none',
-    source: storedSource ?? (key ? 'env' : 'none'),
+    keySource: disabled ? 'none' : value.apiKey ? 'saved' : envKey ? 'env' : 'none',
+    source: disabled ? 'none' : storedSource ?? (key ? 'env' : 'none'),
     profiles,
   };
 }
@@ -377,13 +385,14 @@ function publicTextProfiles(state: LoadedState, env: NodeJS.ProcessEnv): PublicP
     const plan = stored?.arkPlan ?? arkPlanFromBaseUrl(stored?.baseUrl);
     const defaults = textProviderDefaults(env, provider, plan);
     const key = stored?.apiKey || defaults.apiKey;
+    const disabled = provider === 'none';
     return {
       provider,
       arkPlan: plan,
-      baseUrl: stored?.baseUrl || defaults.baseUrl,
-      model: stored?.model || defaults.model,
-      hasKey: provider === 'none' ? false : Boolean(key),
-      keySource: stored?.apiKey ? 'saved' : defaults.apiKey ? 'env' : 'none',
+      baseUrl: disabled ? '' : stored?.baseUrl || defaults.baseUrl,
+      model: disabled ? '' : stored?.model || defaults.model,
+      hasKey: disabled ? false : Boolean(key),
+      keySource: disabled ? 'none' : stored?.apiKey ? 'saved' : defaults.apiKey ? 'env' : 'none',
       reasoningEffort: stored?.reasoningEffort ?? '',
     };
   });
@@ -396,14 +405,15 @@ function publicImageProfiles(state: LoadedState, env: NodeJS.ProcessEnv): Public
     const plan = stored?.arkPlan ?? arkPlanFromBaseUrl(stored?.baseUrl);
     const defaults = imageProviderDefaults(env, provider, plan);
     const key = stored?.apiKey || defaults.apiKey;
+    const disabled = provider === 'none';
     return {
       provider,
       arkPlan: plan,
-      baseUrl: stored?.baseUrl || defaults.baseUrl,
-      model: stored?.model || defaults.model,
-      hasKey: Boolean(key),
-      keySource: stored?.apiKey ? 'saved' : defaults.apiKey ? 'env' : 'none',
-      resolution: stored?.resolution ?? defaults.resolution,
+      baseUrl: disabled ? '' : stored?.baseUrl || defaults.baseUrl,
+      model: disabled ? '' : stored?.model || defaults.model,
+      hasKey: disabled ? false : Boolean(key),
+      keySource: disabled ? 'none' : stored?.apiKey ? 'saved' : defaults.apiKey ? 'env' : 'none',
+      resolution: disabled ? '' : stored?.resolution ?? defaults.resolution,
     };
   });
 }
@@ -416,8 +426,9 @@ function publicConfig(state: LoadedState, env: NodeJS.ProcessEnv): PublicModelCo
   const storedSource = state.stored ? (state.storage === 'database' ? 'database' : 'local') : null;
   const textPublic = publicGroup(text, textDefaults.apiKey, storedSource, publicTextProfiles(state, env));
   const imagePublic = publicGroup(image, imageDefaults.apiKey, storedSource, publicImageProfiles(state, env));
-  const textReady = textPublic.hasKey || text.provider === 'none';
-  const imageReady = imagePublic.hasKey;
+  // 「不使用」是显式选择，但不算已配置：界面仍要提示用户配置/导入后才能生成。
+  const textReady = text.provider !== 'none' && textPublic.hasKey;
+  const imageReady = image.provider !== 'none' && imagePublic.hasKey;
   return {
     text: { ...textPublic, reasoningEffort: text.reasoningEffort || '' },
     image: { ...imagePublic, resolution: image.resolution || imageDefaults.resolution },
@@ -541,57 +552,82 @@ export async function saveModelConfig(
 ): Promise<PublicModelConfig> {
   const parsed = SaveModelConfigSchema.parse(input);
   const previous = await loadState(true);
-  const previousText = previous.stored?.textProfiles?.[parsed.text.provider]
-    ?? (previous.stored?.text.provider === parsed.text.provider ? previous.stored.text : undefined);
-  const previousImage = previous.stored?.imageProfiles?.[parsed.image.provider]
-    ?? (previous.stored?.image.provider === parsed.image.provider ? previous.stored.image : undefined);
-  const textPlan = parsed.text.arkPlan
+  // 只保存一侧时，另一侧直接沿用已保存值（没有则用环境默认），避免空白表单覆盖旧配置。
+  const textInput = parsed.scope === 'image'
+    ? (previous.stored?.text ?? defaultTextConfig(env))
+    : parsed.text;
+  const imageInput = parsed.scope === 'text'
+    ? (previous.stored?.image ?? defaultImageConfig(env))
+    : parsed.image;
+  const textDisabled = textInput.provider === 'none';
+  const imageDisabled = imageInput.provider === 'none';
+  const previousText = textDisabled
+    ? undefined
+    : previous.stored?.textProfiles?.[textInput.provider]
+      ?? (previous.stored?.text.provider === textInput.provider ? previous.stored.text : undefined);
+  const previousImage = imageDisabled
+    ? undefined
+    : previous.stored?.imageProfiles?.[imageInput.provider]
+      ?? (previous.stored?.image.provider === imageInput.provider ? previous.stored.image : undefined);
+  const textPlan = textInput.arkPlan
     ?? previousText?.arkPlan
-    ?? arkPlanFromBaseUrl(trim(parsed.text.baseUrl) || previousText?.baseUrl);
-  const imagePlan = parsed.image.arkPlan
+    ?? arkPlanFromBaseUrl(trim(textInput.baseUrl) || previousText?.baseUrl);
+  const imagePlan = imageInput.arkPlan
     ?? previousImage?.arkPlan
-    ?? arkPlanFromBaseUrl(trim(parsed.image.baseUrl) || previousImage?.baseUrl);
-  const textDefaults = textProviderDefaults(env, parsed.text.provider, textPlan);
-  const imageDefaults = imageProviderDefaults(env, parsed.image.provider, imagePlan);
-  const textKey = trim(parsed.text.apiKey) || previousText?.apiKey || '';
-  const imageKey = trim(parsed.image.apiKey) || previousImage?.apiKey || '';
-  const textPlanChanged = Boolean(parsed.text.arkPlan && parsed.text.arkPlan !== previousText?.arkPlan);
-  const imagePlanChanged = Boolean(parsed.image.arkPlan && parsed.image.arkPlan !== previousImage?.arkPlan);
-  const textBaseUrl = trim(parsed.text.baseUrl)
-    || (textPlanChanged ? textDefaults.baseUrl : previousText?.baseUrl)
-    || textDefaults.baseUrl;
-  const imageBaseUrl = trim(parsed.image.baseUrl)
-    || (imagePlanChanged ? imageDefaults.baseUrl : previousImage?.baseUrl)
-    || imageDefaults.baseUrl;
-  const textModel = trim(parsed.text.model)
-    || (textPlanChanged ? textDefaults.model : previousText?.model)
-    || textDefaults.model;
-  const imageModel = trim(parsed.image.model)
-    || (imagePlanChanged ? imageDefaults.model : previousImage?.model)
-    || imageDefaults.model;
+    ?? arkPlanFromBaseUrl(trim(imageInput.baseUrl) || previousImage?.baseUrl);
+  const textDefaults = textProviderDefaults(env, textInput.provider, textPlan);
+  const imageDefaults = imageProviderDefaults(env, imageInput.provider, imagePlan);
+  const textKey = textDisabled ? '' : trim(textInput.apiKey) || previousText?.apiKey || '';
+  const imageKey = imageDisabled ? '' : trim(imageInput.apiKey) || previousImage?.apiKey || '';
+  const textPlanChanged = Boolean(textInput.arkPlan && textInput.arkPlan !== previousText?.arkPlan);
+  const imagePlanChanged = Boolean(imageInput.arkPlan && imageInput.arkPlan !== previousImage?.arkPlan);
+  const textBaseUrl = textDisabled
+    ? ''
+    : trim(textInput.baseUrl)
+      || (textPlanChanged ? textDefaults.baseUrl : previousText?.baseUrl)
+      || textDefaults.baseUrl;
+  const imageBaseUrl = imageDisabled
+    ? ''
+    : trim(imageInput.baseUrl)
+      || (imagePlanChanged ? imageDefaults.baseUrl : previousImage?.baseUrl)
+      || imageDefaults.baseUrl;
+  const textModel = textDisabled
+    ? ''
+    : trim(textInput.model)
+      || (textPlanChanged ? textDefaults.model : previousText?.model)
+      || textDefaults.model;
+  const imageModel = imageDisabled
+    ? ''
+    : trim(imageInput.model)
+      || (imagePlanChanged ? imageDefaults.model : previousImage?.model)
+      || imageDefaults.model;
   const textConfig: StoredTextConfig = {
-    provider: parsed.text.provider,
+    provider: textInput.provider,
     arkPlan: textPlan,
     baseUrl: textBaseUrl,
     model: textModel,
-    reasoningEffort: parsed.text.reasoningEffort,
+    reasoningEffort: textDisabled ? '' : textInput.reasoningEffort,
     ...(textKey ? { apiKey: textKey } : {}),
   };
   const imageConfig: StoredImageConfig = {
-    provider: parsed.image.provider,
+    provider: imageInput.provider,
     arkPlan: imagePlan,
     baseUrl: imageBaseUrl,
     model: imageModel,
     // 显式传空字符串表示「自动（按每张图比例）」，必须覆盖旧档位；省略字段才沿用旧值。
-    resolution: parsed.image.resolution === undefined
-      ? previousImage?.resolution ?? imageDefaults.resolution
-      : trim(parsed.image.resolution),
+    resolution: imageDisabled
+      ? ''
+      : imageInput.resolution === undefined
+        ? previousImage?.resolution ?? imageDefaults.resolution
+        : trim(imageInput.resolution),
     ...(imageKey ? { apiKey: imageKey } : {}),
   };
   const textProfiles = { ...(previous.stored?.textProfiles ?? {}) };
-  textProfiles[textConfig.provider] = textProfile(textConfig);
+  if (textDisabled) delete textProfiles[textConfig.provider];
+  else textProfiles[textConfig.provider] = textProfile(textConfig);
   const imageProfiles = { ...(previous.stored?.imageProfiles ?? {}) };
-  imageProfiles[imageConfig.provider] = imageProfile(imageConfig);
+  if (imageDisabled) delete imageProfiles[imageConfig.provider];
+  else imageProfiles[imageConfig.provider] = imageProfile(imageConfig);
   const stored: StoredModelConfig = {
     text: textConfig,
     image: imageConfig,
@@ -618,18 +654,49 @@ export async function saveModelConfig(
 }
 
 /**
- * 清除应用内保存的全部模型与密钥（数据库 app_configs + 本地加密文件），
- * 用于公共环境交还前重置。.env 环境变量不在此处修改。
+ * 重置为「不使用文本模型 / 不使用图片模型」并清空所有模型与密钥。
+ * 保留一条显式的 none 配置，避免重置后又回落到 .env 里的旧密钥；
+ * 用户配置或导入模型后才会重新可用。
  */
 export async function resetModelConfig(env: NodeJS.ProcessEnv = process.env): Promise<PublicModelConfig> {
-  try {
-    deleteAppConfigSync(CONFIG_KEY);
-  } catch {
-    // 数据库未连接时只需清理本地文件
+  const stored: StoredModelConfig = {
+    text: {
+      provider: 'none',
+      arkPlan: 'standard',
+      baseUrl: '',
+      model: '',
+      reasoningEffort: '',
+    },
+    image: {
+      provider: 'none',
+      arkPlan: 'standard',
+      baseUrl: '',
+      model: '',
+      resolution: '',
+    },
+    textProfiles: {},
+    imageProfiles: {},
+    updatedAt: new Date().toISOString(),
+  };
+  const encrypted = await encryptValue(JSON.stringify(stored));
+  let storage: StorageKind = 'local';
+  if (isDbAvailable()) {
+    try {
+      // 先删旧记录：即使随后写入失败，也不会在下次启动时读回旧密钥。
+      deleteAppConfigSync(CONFIG_KEY);
+      writeAppConfigSync(CONFIG_KEY, encrypted);
+      storage = 'database';
+    } catch {
+      // 数据库写入失败时仍写本地加密副本
+    }
   }
-  await rm(configFilePath(CONFIG_FILE_NAME), { force: true });
-  resetModelConfigCache();
-  return publicConfig(await loadState(true), env);
+  if (storage === 'database') {
+    await rm(configFilePath(CONFIG_FILE_NAME), { force: true }).catch(() => undefined);
+  } else {
+    await writeEncryptedFile(configFilePath(CONFIG_FILE_NAME), JSON.stringify(stored));
+  }
+  cachedState = { stored, storage, databaseAvailable: storage === 'database' };
+  return publicConfig(cachedState, env);
 }
 
 /** 读取当前应用内保存的完整模型配置（含密钥明文），仅供整库备份加密使用，不得下发浏览器。 */
@@ -698,6 +765,7 @@ function setTextEnv(env: NodeJS.ProcessEnv, config: StoredTextConfig): void {
 
 function setImageEnv(env: NodeJS.ProcessEnv, config: StoredImageConfig): void {
   env.ECOM_IMAGE_PROVIDER = config.provider;
+  if (config.provider === 'none') return;
   const defaults = imageProviderDefaults(env, config.provider, config.arkPlan);
   const baseKey = config.provider === 'task'
     ? 'IMAGE_TASK_BASE_URL'

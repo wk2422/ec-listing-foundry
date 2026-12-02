@@ -1,12 +1,16 @@
 appId: com.listingfoundry.desktop
-productName: ec-listing-foundry
-executableName: ec-listing-foundry
-artifactName: Setup-LF-${version}-${arch}.${ext}
-copyright: Copyright © 2026 ec-listing-foundry
+productName: 套图工坊
+executableName: ListingFoundry
+artifactName: ListingFoundry-${version}-windows-win10-11-${arch}.${ext}
+copyright: Copyright © 2026 套图工坊 ListingFoundry
 
 directories:
   output: release
   buildResources: build
+
+# 直接复用 pnpm install 下载到本地的 Electron 运行时，避免 electron-builder
+# 再去 GitHub 下载 electron-v45.5.0-win32-x64.zip（国内网络经常 ECONNRESET）。
+electronDist: node_modules/electron/dist
 
 files:
   - dist/**/*
@@ -25,6 +29,13 @@ extraResources:
       - db/**
       - README.md
 
+# 绿色解压包根目录的一键启动入口与使用说明（安装版也会带上，无副作用）。
+extraFiles:
+  - from: build/启动套图工坊.cmd
+    to: 启动套图工坊.cmd
+  - from: build/使用说明-绿色版.txt
+    to: 使用说明-绿色版.txt
+
 asar: true
 npmRebuild: false
 compression: normal
@@ -34,7 +45,12 @@ win:
     - target: nsis
       arch:
         - x64
+    - target: zip
+      arch:
+        - x64
   icon: build/icon.ico
+  # Electron 44+ 只提供 x64/arm64，因此 Windows 10/11 以 64 位为准。
+  requestedExecutionLevel: asInvoker
 
 nsis:
   oneClick: false
@@ -45,6 +61,7 @@ nsis:
   shortcutName: 套图工坊
   deleteAppDataOnUninstall: false
   runAfterFinish: true
+  artifactName: ListingFoundry-${version}-windows-win10-11-${arch}.${ext}
 
 linux:
   target:

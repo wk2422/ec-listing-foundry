@@ -35,7 +35,8 @@ function tempDir(prefix = 'lf-restore-'): string {
 }
 
 async function setupDataRoot(): Promise<string> {
-  process.env.ECOM_CONFIG_SECRET = 'test-secret';
+  // secure-store 只接受至少 32 字节的 .secret；这里模拟 Electron 的 32 字节随机密钥。
+  process.env.ECOM_CONFIG_SECRET = 'test-secret-0123456789abcdef0123456789';
   const dir = tempDir();
   configureRuntime({ dataRoot: dir, assetsRoot: ASSETS });
   openDatabase(path.join(dir, 'db', 'listingfoundry.db'));
@@ -131,12 +132,15 @@ test('整库恢复替换数据库、任务、上传图与配置，并保留恢�
   // 配置从备份重建：模型/网络.enc 存在
   assert.ok(existsSync(path.join(dataRoot, 'config', 'models.enc')));
   assert.ok(existsSync(path.join(dataRoot, 'config', 'network.enc')));
+  assert.ok(existsSync(path.join(dataRoot, 'config', '.secret')));
   const asideConfig = readdirSync(dataRoot).find((name) => name.startsWith('config.pre-restore-'));
   assert.ok(asideConfig);
 
   // 备份库 app_configs 已清空，配置由本地加密快照承接
   assert.equal(countAppConfigs(paths.dbFile), 0);
 
+  // 模拟重启：Electron 重新生成/读取 secret.bin 前，必须能用恢复时落下的 .secret 解密。
+  delete process.env.ECOM_CONFIG_SECRET;
   resetModelConfigCache();
   resetSecureStore();
   const config = await getPublicModelConfig({});

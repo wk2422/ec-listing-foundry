@@ -13,6 +13,8 @@ import { mkdirSync, openSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { installNodeCompat } from '../src/lib/runtime/node-compat.js';
+
 import { testConfiguredModels } from '../src/lib/config/model-check.js';
 import {
   getPublicModelConfig,
@@ -28,7 +30,7 @@ import {
   SaveNetworkConfigSchema,
   testNetwork,
 } from '../src/lib/config/network-config.js';
-import { closeDatabase, getDb, openDatabase } from '../src/lib/db/driver.js';
+import { closeDatabase, getDb, openDatabase, sqliteRuntimeAvailable } from '../src/lib/db/driver.js';
 import { migrate } from '../src/lib/db/migrate.js';
 import { configureRuntime, type RuntimePaths } from '../src/lib/runtime/paths.js';
 import type { ImageProvider, ImageRatio } from '../src/lib/ai/types.js';
@@ -70,6 +72,7 @@ import {
 import {
   ComposeRequestSchema,
   DescribeRequestSchema,
+  describePromptIssues,
   ExportRequestSchema,
   GenerateRequestSchema,
   ImageUploadSchema,
@@ -81,6 +84,10 @@ import {
   type ExportMarketing,
   type SellingCandidate,
 } from '../src/lib/workflow/schemas.js';
+
+// 旧系统（Windows 7/8 32 位）跑在 Node 16 上，先补齐 fetch / AbortSignal.timeout；
+// 现代 Node 自带这些能力，这里不会覆盖任何已有实现。
+installNodeCompat();
 
 const UPLOADS_PREFIX = '/uploads';
 const MAX_BODY_BYTES = 32 * 1024 * 1024;
@@ -831,7 +838,11 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
 
   if (req.method === 'POST' && pathname === '/api/settings/models/test') {
     try {
-      sendJson(res, 200, await testConfiguredModels());
+      const body = (await readJson(req)) as { scope?: unknown };
+      const scope = body.scope === 'text' || body.scope === 'image' || body.scope === 'all'
+        ? body.scope
+        : 'all';
+      sendJson(res, 200, await testConfiguredModels(scope));
     } catch (error) {
       sendError(res, 500, 'MODEL_CONNECTIVITY_TEST_FAILED', error instanceof Error ? error.message : '模型连通性测试失败');
     }
@@ -1174,7 +1185,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       const input = await readJson(req);
       const parsed = PromptRequestSchema.safeParse(input);
       if (!parsed.success) {
-        sendError(res, 400, 'INVALID_PROMPT_REQUEST', '提示词请求不合法', formatIssues(parsed.error));
+        const issues = describePromptIssues(parsed.error.issues);
+        logLine(`提示词请求校验失败：${issues.join('；')}`);
+        sendError(res, 400, 'INVALID_PROMPT_REQUEST', '提示词请求数据不完整', issues);
         return;
       }
       const provider = await resolveRuntimeLlmProvider();
@@ -1241,7 +1254,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     try {
       const parsed = PromptRequestSchema.safeParse(await readJson(req));
       if (!parsed.success) {
-        sendError(res, 400, 'INVALID_PROMPT_REQUEST', '提示词请求不合法', formatIssues(parsed.error));
+        const issues = describePromptIssues(parsed.error.issues);
+        logLine(`提示词请求校验失败：${issues.join('；')}`);
+        sendError(res, 400, 'INVALID_PROMPT_REQUEST', '提示词请求数据不完整', issues);
         return;
       }
       const provider = await resolveRuntimeLlmProvider();
@@ -1480,8 +1495,9 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         },
       });
     } catch (error) {
-      const status = error instanceof Error && error.message.includes('生产环境') ? 503 : 502;
-      sendError(res, status, 'GENERATE_FAILED', error instanceof Error ? error.message : '生成失败');
+      const message = error instanceof Error ? error.message : '生成失败';
+      const status = message.includes('生产环境') || message.includes('未配置生图模型') ? 503 : 502;
+      sendError(res, status, 'GENERATE_FAILED', message);
     }
     return;
   }
@@ -1845,12 +1861,18 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     await mkdir(dir, { recursive: true });
   }
 
-  openDatabase(paths.dbFile);
-  try {
-    migrate(getDb(), paths.migrationsDir, paths.backupsDir);
-  } catch (error) {
-    closeDatabase();
-    throw error;
+  if (sqliteRuntimeAvailable()) {
+    openDatabase(paths.dbFile);
+    try {
+      migrate(getDb(), paths.migrationsDir, paths.backupsDir);
+    } catch (error) {
+      closeDatabase();
+      throw error;
+    }
+  } else {
+    // 极旧的运行环境：没有 node:sqlite 也没有 WASM 后备时，主流程仍可运行，
+    // 模型配置回落到本地加密文件；历史记录与整库备份会给出明确提示。
+    logLine('当前系统没有可用的 SQLite 运行时，进入兼容模式（历史记录与整库备份不可用）');
   }
 
   const production = options.production

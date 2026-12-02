@@ -1,0 +1,12 @@
+套图工坊 · ListingFoundry 绿色解压版使用说明
+
+1. 把整个压缩包解压到任意本地目录（不要直接在压缩包里双击运行）。
+2. 双击「启动套图工坊.cmd」，或直接双击 ListingFoundry.exe。
+3. 首次使用请在「系统设置 → 模型与密钥」配置文本模型与生图模型；也可以从「备份与迁移」导入已有备份。
+4. 数据默认保存在 %LOCALAPPDATA%\ListingFoundry，卸载/删除程序目录不会删除数据。
+5. 系统要求：Windows 10 / Windows 11 64 位。
+   Windows 7 SP1 / 8 / 8.1（32 位）请使用 `ListingFoundry-<版本>-windows-win7-8-ia32.zip` 或对应的安装包。
+
+说明：
+- 本包未做代码签名，首次运行可能出现 SmartScreen 提示，请核对发布页 SHA256 后运行。
+- 绿色版与安装版可以共存，但会共用同一份用户数据目录。

@@ -1,27 +1,32 @@
 import type { ImageProvider } from '../ai/types.js';
 import type { LlmProvider } from '../llm/types.js';
 
-import { resolveRuntimeImageProvider, resolveRuntimeLlmProvider } from './model-config.js';
+import {
+  getPublicModelConfig,
+  resolveRuntimeImageProvider,
+  resolveRuntimeLlmProvider,
+} from './model-config.js';
 
 const TEXT_TIMEOUT_MS = 60_000;
-const IMAGE_TIMEOUT_MS = 180_000;
 const TEXT_PROMPT = '只回复两个字母 OK，不要解释。';
-const IMAGE_PROMPT = '纯白背景上的白色陶瓷咖啡杯，柔和棚拍光，产品摄影，主体居中';
+
+export type ModelCheckScope = 'all' | 'text' | 'image';
 
 export interface ModelCheckResult {
   ok: boolean;
+  /** 未请求或未配置时跳过，UI 不按失败展示。 */
+  skipped?: boolean;
   provider: string;
   model: string;
   latencyMs: number;
   message: string;
+  status?: number;
   usage?: unknown;
-  bytes?: number;
-  mime?: string;
-  meta?: Record<string, unknown>;
 }
 
 export interface ModelCheckReport {
   checkedAt: string;
+  scope: ModelCheckScope;
   text: ModelCheckResult;
   image: ModelCheckResult;
 }
@@ -29,6 +34,10 @@ export interface ModelCheckReport {
 function errorText(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
   return (text || '未知错误').slice(0, 500);
+}
+
+function skipped(message: string): ModelCheckResult {
+  return { ok: false, skipped: true, provider: 'none', model: '', latencyMs: 0, message };
 }
 
 /** 用最小对话验证文本模型；思考型模型留足输出 token，避免正文被推理耗尽。 */
@@ -76,27 +85,30 @@ export async function checkTextLlm(provider: LlmProvider | null): Promise<ModelC
   }
 }
 
-/** 生成一张 1:1 小图验证生图模型；只保留内存结果，不落盘。 */
+/** 只请求 /models 检查端点与 API Key，不实际生图。 */
 export async function checkImageLlm(provider: ImageProvider | null): Promise<ModelCheckResult> {
   if (!provider) {
     return { ok: false, provider: 'none', model: '', latencyMs: 0, message: '未配置生图模型。' };
   }
   const started = Date.now();
   try {
-    const result = await provider.generate({
-      prompt: IMAGE_PROMPT,
-      ratio: '1:1',
-      signal: AbortSignal.timeout(IMAGE_TIMEOUT_MS),
-    });
+    if (!provider.checkConnectivity) {
+      return {
+        ok: false,
+        provider: provider.id,
+        model: provider.model ?? '',
+        latencyMs: Date.now() - started,
+        message: '该生图提供方不支持轻量连接检查。',
+      };
+    }
+    const result = await provider.checkConnectivity();
     return {
-      ok: result.image.length > 0,
+      ok: result.ok,
       provider: provider.id,
       model: provider.model ?? '',
-      latencyMs: Date.now() - started,
-      message: result.image.length > 0 ? '生成成功' : '模型返回空图片。',
-      bytes: result.image.length,
-      mime: result.mime,
-      meta: result.meta,
+      latencyMs: result.latencyMs ?? Date.now() - started,
+      message: result.message,
+      ...(result.status ? { status: result.status } : {}),
     };
   } catch (error) {
     return {
@@ -125,11 +137,28 @@ export async function checkConfiguredImageModel(): Promise<ModelCheckResult> {
   }
 }
 
-/** 并行测试当前配置的文本与生图模型；任何一侧失败不影响另一侧结果。 */
-export async function testConfiguredModels(): Promise<ModelCheckReport> {
+/**
+ * 按配置与 scope 测试：
+ * - 只请求已配置的模型；未配置/未请求的项标记 skipped；
+ * - text 只测文本，image 只测生图，all 自动测试两侧已配置项。
+ */
+export async function testConfiguredModels(scope: ModelCheckScope = 'all'): Promise<ModelCheckReport> {
+  const config = await getPublicModelConfig();
+  const textConfigured = config.text.provider !== 'none' && config.text.hasKey;
+  const imageConfigured = config.image.provider !== 'none' && config.image.hasKey;
+  const runText = scope !== 'image' && textConfigured;
+  const runImage = scope !== 'text' && imageConfigured;
+
+  const textMessage = scope === 'image'
+    ? '本轮只测试生图模型，已跳过文本模型。'
+    : '未配置文本模型，已跳过。';
+  const imageMessage = scope === 'text'
+    ? '本轮只测试文本模型，已跳生图模型。'
+    : '未配置生图模型，已跳过。';
+
   const [text, image] = await Promise.all([
-    checkConfiguredTextModel(),
-    checkConfiguredImageModel(),
+    runText ? checkConfiguredTextModel() : Promise.resolve(skipped(textMessage)),
+    runImage ? checkConfiguredImageModel() : Promise.resolve(skipped(imageMessage)),
   ]);
-  return { checkedAt: new Date().toISOString(), text, image };
+  return { checkedAt: new Date().toISOString(), scope, text, image };
 }

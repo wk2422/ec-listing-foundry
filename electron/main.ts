@@ -32,7 +32,7 @@ import { buildMenu } from './menu.js';
 
 /** 内部数据目录沿用旧名，避免已有安装的数据迁移丢失；对外展示名与远端仓库一致。 */
 const PRODUCT_NAME = 'ListingFoundry';
-const DISPLAY_NAME = 'ec-listing-foundry';
+const DISPLAY_NAME = 'ListingFoundry';
 const DEFAULT_PORT = 47831;
 const MAX_PORT_TRIES = 10;
 
@@ -215,6 +215,12 @@ async function prepareConfigSecret(): Promise<void> {
   const configDir = path.join(dataRoot, 'config');
   await mkdir(configDir, { recursive: true });
   const secretFile = path.join(configDir, 'secret.bin');
+  const fallbackSecretFile = path.join(configDir, '.secret');
+  // 备份恢复会写入 .secret（本进程密钥）；已有 .secret 时优先沿用它，避免新建 secret.bin 后无法解密。
+  if (!existsSync(secretFile) && existsSync(fallbackSecretFile)) {
+    logger.log('检测到 config/.secret，使用文件密钥');
+    return;
+  }
   const backend =
     typeof (safeStorage as unknown as { getSelectedStorageBackend?: () => string }).getSelectedStorageBackend === 'function'
       ? (safeStorage as unknown as { getSelectedStorageBackend: () => string }).getSelectedStorageBackend()
@@ -223,12 +229,26 @@ async function prepareConfigSecret(): Promise<void> {
     logger.log('系统密钥环不可用，回退到 config/.secret（0600）');
     return;
   }
-  try {
-    const raw = await readFile(secretFile);
-    process.env.ECOM_CONFIG_SECRET = safeStorage.decryptString(raw);
-    return;
-  } catch {
-    // 首次生成或旧密钥无法解密时重新生成
+  if (existsSync(secretFile)) {
+    try {
+      const raw = await readFile(secretFile);
+      process.env.ECOM_CONFIG_SECRET = safeStorage.decryptString(raw);
+      return;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      logger.log(`secret.bin 无法解密：${message}`);
+      if (existsSync(fallbackSecretFile)) {
+        logger.log('改用 config/.secret 文件密钥');
+        return;
+      }
+      // 不覆盖 secret.bin：它可能是用旧的系统密钥加密的，覆盖会永久失去恢复可能。
+      // 回退到 config/.secret 后，后续保存的配置在每次启动都能正常解密。
+      const fallback = randomBytes(32);
+      await writeFile(fallbackSecretFile, fallback, { mode: 0o600 });
+      await chmod(fallbackSecretFile, 0o600).catch(() => undefined);
+      logger.log('已生成 config/.secret 文件密钥（secret.bin 保留）');
+      return;
+    }
   }
   const secret = randomBytes(32).toString('base64url');
   await writeFile(secretFile, safeStorage.encryptString(secret), { mode: 0o600 });
@@ -268,9 +288,15 @@ async function startWithPersistentPort(): Promise<RunningServer> {
 
 function relaunchApp(): void {
   quitting = true;
+  logger?.log('准备重启应用…');
   const finish = (): void => {
-    app.relaunch();
-    app.exit(0);
+    // 先释放单实例锁：新进程启动时旧进程可能还没完全退出，否则会拿不到锁而静默退出。
+    app.releaseSingleInstanceLock();
+    logger?.log('正在重启应用…');
+    setTimeout(() => {
+      app.relaunch();
+      app.exit(0);
+    }, 150);
   };
   if (server) {
     void server.close().then(finish, finish);
@@ -343,6 +369,7 @@ const desktopHost: DesktopHost = {
       phase: 'pending',
       createdAt: new Date().toISOString(),
     });
+    logger.log(`待迁移数据目录：${dataRoot} -> ${target}（${mode}）`);
     return { canceled: false, path: target, mode };
   },
   async openPath(target: string) {
@@ -394,6 +421,7 @@ const desktopHost: DesktopHost = {
 async function runRelocationOnStartup(): Promise<void> {
   const plan = await readRelocation(appRoot);
   if (!plan) return;
+  logger.log(`开始数据目录迁移：${plan.from} -> ${plan.to}（${plan.mode}/${plan.phase}）`);
   relocationWindow = new BrowserWindow({
     width: 420,
     height: 160,
@@ -410,9 +438,11 @@ async function runRelocationOnStartup(): Promise<void> {
   relocationWindow.destroy();
   relocationWindow = null;
   if (!result.applied) {
+    logger.error(`数据目录迁移失败：${result.error ?? '未知错误'}`);
     dialog.showErrorBox('数据目录迁移失败', result.error ?? '未知错误，已继续使用原目录。');
     return;
   }
+  logger.log(`数据目录迁移完成：${result.to}${result.previous ? `；旧目录：${result.previous}` : ''}`);
   if (result.previous) {
     const choice = dialog.showMessageBoxSync({
       type: 'info',
@@ -647,8 +677,11 @@ async function restoreFromBackup(): Promise<{ canceled: boolean }> {
       dialog.showErrorBox('恢复失败', error instanceof Error ? error.message : String(error));
     }
   }
-  app.relaunch();
-  app.exit(0);
+  app.releaseSingleInstanceLock();
+  setTimeout(() => {
+    app.relaunch();
+    app.exit(0);
+  }, 150);
   return { canceled: false };
 }
 
