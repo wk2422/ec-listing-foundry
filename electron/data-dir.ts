@@ -17,8 +17,8 @@ export const DATA_LOCATION_FILE = 'data-location.json';
 export const RELOCATION_FILE = 'relocation.json';
 export const DATA_MARKER_FILE = '.listingfoundry-data';
 
-const SUBDIRS = ['db', 'uploads', 'jobs', 'billing', 'config', 'logs', 'backups'] as const;
-const COPY_ENTRIES = ['db', 'uploads', 'jobs', 'billing', 'config', 'backups'] as const;
+const SUBDIRS = ['db', 'uploads', 'jobs', 'billing', 'metrics', 'config', 'logs', 'backups'] as const;
+const COPY_ENTRIES = ['db', 'uploads', 'jobs', 'billing', 'metrics', 'config', 'backups'] as const;
 const MAX_WINDOWS_PATH = 180;
 
 export interface DataLocationPointer {

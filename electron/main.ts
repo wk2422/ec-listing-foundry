@@ -30,7 +30,9 @@ import {
 import { Logger } from './logger.js';
 import { buildMenu } from './menu.js';
 
+/** 内部数据目录沿用旧名，避免已有安装的数据迁移丢失；对外展示名与远端仓库一致。 */
 const PRODUCT_NAME = 'ListingFoundry';
+const DISPLAY_NAME = 'ec-listing-foundry';
 const DEFAULT_PORT = 47831;
 const MAX_PORT_TRIES = 10;
 
@@ -347,6 +349,12 @@ const desktopHost: DesktopHost = {
     const result = await shell.openPath(target);
     if (result) throw new Error(result);
   },
+  async exportBackup() {
+    return exportBackup();
+  },
+  async restoreBackup() {
+    return restoreFromBackup();
+  },
   relaunch() {
     relaunchApp();
   },
@@ -435,7 +443,7 @@ function createWindow(): BrowserWindow {
     minHeight: 720,
     show: false,
     backgroundColor: '#f7f7f8',
-    title: '套图工坊 · ListingFoundry',
+    title: `套图工坊 · ${DISPLAY_NAME}`,
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -535,14 +543,14 @@ function installSessionPolicies(): void {
   });
 }
 
-async function exportBackup(): Promise<void> {
+async function exportBackup(): Promise<{ canceled: boolean; dir?: string }> {
   if (!server) throw new Error('本地服务尚未启动');
   const picked = await dialog.showOpenDialog({
     title: '选择备份导出位置',
     properties: ['openDirectory', 'createDirectory'],
     defaultPath: windowState.lastExportDir ?? app.getPath('documents'),
   });
-  if (picked.canceled || !picked.filePaths[0]) return;
+  if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
   const result = await createBackup({
     paths: getRuntimePaths(),
     targetParent: picked.filePaths[0],
@@ -562,13 +570,14 @@ async function exportBackup(): Promise<void> {
   }).then((choice) => {
     if (choice.response === 0) void shell.openPath(result.dir);
   });
+  return { canceled: false, dir: result.dir };
 }
 
 /**
  * 从备份恢复（方案 §6.6.1）：校验 → 关闭服务 → 恢复 → 重启。
  * 恢复后配置被移走、上传图不包含在备份中，首启会提示重新配置。
  */
-async function restoreFromBackup(): Promise<void> {
+async function restoreFromBackup(): Promise<{ canceled: boolean }> {
   if (!server) throw new Error('本地服务尚未启动');
   const running = await runningJobCount();
   if (running > 0) {
@@ -580,7 +589,7 @@ async function restoreFromBackup(): Promise<void> {
       buttons: ['知道了'],
       noLink: true,
     });
-    return;
+    return { canceled: true };
   }
 
   const picked = await dialog.showOpenDialog({
@@ -588,13 +597,13 @@ async function restoreFromBackup(): Promise<void> {
     properties: ['openDirectory'],
     defaultPath: windowState.lastExportDir ?? app.getPath('documents'),
   });
-  if (picked.canceled || !picked.filePaths[0]) return;
+  if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
   const backupDir = picked.filePaths[0];
 
   const verified = await verifyBackup(backupDir);
   if (!verified.ok) {
     dialog.showErrorBox('备份校验失败', verified.issues.join('\n'));
-    return;
+    return { canceled: true };
   }
   const summary = await summarizeBackup(backupDir);
   const choice = dialog.showMessageBoxSync({
@@ -614,7 +623,7 @@ async function restoreFromBackup(): Promise<void> {
     cancelId: 1,
     noLink: true,
   });
-  if (choice !== 0) return;
+  if (choice !== 0) return { canceled: true };
 
   quitting = true;
   windowState.lastExportDir = path.dirname(backupDir);
@@ -634,6 +643,7 @@ async function restoreFromBackup(): Promise<void> {
   }
   app.relaunch();
   app.exit(0);
+  return { canceled: false };
 }
 
 /** 恢复成功后首次启动的提示；用户确认后删除标记。 */
@@ -737,7 +747,7 @@ async function bootstrap(): Promise<void> {
 
   await prepareConfigSecret();
 
-  // 打包版必须禁用 Mock 生图；开发版保持 development 便于本地联调。
+  // 打包版固定 production（全量生图范围）；开发版保持 development 便于本地联调。
   process.env.ECOM_ENV = app.isPackaged ? 'production' : process.env.ECOM_ENV ?? 'development';
 
   token = randomBytes(32).toString('hex');
@@ -753,8 +763,12 @@ async function bootstrap(): Promise<void> {
   });
 
   buildMenu(mainWindow, {
-    exportBackup,
-    restoreBackup: restoreFromBackup,
+    async exportBackup() {
+      await exportBackup();
+    },
+    async restoreBackup() {
+      await restoreFromBackup();
+    },
     async openDataDir() {
       await shell.openPath(dataRoot);
     },

@@ -262,6 +262,6 @@ test('坏 JSON 容错：decodeList 返回空数组而不抛错', () => {
 test('加载器与数据目录解耦：catalog 从 assetsRoot 读取', async () => {
   setup();
   const catalog = await loadCatalog();
-  assert.equal(catalog.categoryPacks.size, 10);
+  assert.equal(catalog.categoryPacks.size, 11);
   assert.ok(catalog.root.endsWith(path.join('ecom-suite', 'data')) || catalog.root.endsWith(`${path.sep}data`));
 });

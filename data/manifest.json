@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "generatedAt": "2026-12-01T02:13:05.849194+00:00",
+  "generatedAt": "2026-12-02T03:33:59.707802+00:00",
   "categoryPacks": [
     {
       "key": "apparel",
@@ -52,6 +52,31 @@
       "screenRange": [
         8,
         12
+      ]
+    },
+    {
+      "key": "cuisine",
+      "name": "美食/餐饮",
+      "version": "1.0.0",
+      "status": "active",
+      "maturity": "deep",
+      "file": "category-packs/cuisine.json",
+      "sha256": "6380d3b83f07ab315d9bf868bb3882205bf54c15434693bf87dcb5157d924665",
+      "defaultDetailOrder": [
+        "hero",
+        "specs",
+        "benefits",
+        "scenarios",
+        "structure",
+        "parameters",
+        "guidance",
+        "package",
+        "trust",
+        "delivery"
+      ],
+      "screenRange": [
+        8,
+        11
       ]
     },
     {

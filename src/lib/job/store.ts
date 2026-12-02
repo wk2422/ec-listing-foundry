@@ -1,7 +1,19 @@
+import { randomInt } from 'node:crypto';
 import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import type { CompileResult } from '../compile/types.js';
+
+const JOB_ID_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+
+/** 8 位大写字母+数字，作为历史记录里的任务编号；保留完整 ID 用于文件与接口。 */
+export function newJobId(): string {
+  let id = '';
+  for (let index = 0; index < 8; index += 1) {
+    id += JOB_ID_ALPHABET[randomInt(0, JOB_ID_ALPHABET.length)];
+  }
+  return id;
+}
 
 export interface JobRecordItem {
   unitKey: string;
@@ -28,6 +40,8 @@ export interface JobRecord {
   compiled?: CompileResult;
   /** 创建任务时使用的参考图数量；参考图是浏览器内 data URL，重启后无法恢复。 */
   referenceCount?: number;
+  /** 任务是否开启高清图片输出；中断续跑与单张重生时沿用。 */
+  hdImages?: boolean;
   /** 输入缺失等导致无法续跑的原因；由启动扫描写入，不删除记录。 */
   resumeBlocked?: string;
   items: JobRecordItem[];

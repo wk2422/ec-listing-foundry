@@ -22,12 +22,13 @@ import type {
 
 import { bool, encodeJson, encodeList, nullable } from './json.js';
 import { getDb, transaction } from './driver.js';
+import { PACK_STATUS, type PackStatus } from './enums.js';
 import { newId, nowIso } from './ids.js';
 
-function packStatus(value: string): 'DRAFT' | 'ACTIVE' | 'ARCHIVED' {
-  if (value === 'archived') return 'ARCHIVED';
-  if (value === 'draft') return 'DRAFT';
-  return 'ACTIVE';
+function packStatus(value: string): PackStatus {
+  if (value === 'archived') return PACK_STATUS.ARCHIVED;
+  if (value === 'draft') return PACK_STATUS.DRAFT;
+  return PACK_STATUS.ACTIVE;
 }
 
 /** 保存商品，返回 productId。 */

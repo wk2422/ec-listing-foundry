@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { generateMockImages } from '../src/lib/render/mock.js';
 import { renderOverlaySvg } from '../src/lib/render/overlay.js';
 import { renderPlaceholder } from '../src/lib/render/placeholder.js';
 import { createRuleDraft } from '../src/lib/workflow/plan.js';
@@ -111,18 +110,4 @@ test('可编辑排版层按比例渲染文字、表格与遮罩', () => {
     layout: { ratio: '1:1', blocks: [] },
   });
   assert.ok(!empty.includes('<text'));
-});
-
-test('generateMockImages 为每个提示词生成一张占位图并保留 promptHash', async () => {
-  const result = await buildResult();
-  const items = generateMockImages(result.compiled, '陶瓷滤杯');
-
-  assert.equal(items.length, result.compiled.prompts.length);
-  for (let index = 0; index < items.length; index++) {
-    const item = items[index]!;
-    const prompt = result.compiled.prompts[index]!;
-    assert.equal(item.unitKey, prompt.unitKey);
-    assert.equal(item.promptHash, prompt.promptHash);
-    assert.ok(item.svg.startsWith('<svg'));
-  }
 });

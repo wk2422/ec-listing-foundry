@@ -1,0 +1,4 @@
+# manifest 中的 sha256 按 LF 字节计算；数据文件必须跨 Windows/Linux 保持同一字节序列。
+data/**/*.json text eol=lf
+data/*.json text eol=lf
+data/db/migrations/*.sql text eol=lf

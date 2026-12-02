@@ -35,8 +35,9 @@ export type ProductBrief = z.infer<typeof ProductBriefSchema>;
 export const DescribeRequestSchema = z.object({
   product: z.object({
     name: z.string().min(1),
-    categoryKey: z.string().min(1),
-    platformKey: z.string().min(1),
+    // AI 识图只强制商品名 + 图片；品类/平台未选时用中性描述，不阻断识图。
+    categoryKey: z.string().default(''),
+    platformKey: z.string().default(''),
   }),
   images: z
     .array(
@@ -223,6 +224,8 @@ export const GenerateRequestSchema = z.object({
     .optional(),
   /** 用户勾选参与生成的图位；不传则按开发数量/生产全量。 */
   selectedUnitKeys: z.array(z.string().min(1)).max(100).optional(),
+  /** 图位确认页「是否输出高清图片」；仅适配支持高清尺寸映射的生图提供方。 */
+  hdImages: z.boolean().optional().default(false),
   compiled: z
     .object({
       globalVisual: z.object({

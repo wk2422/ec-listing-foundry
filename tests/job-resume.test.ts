@@ -10,7 +10,7 @@ function record(overrides: Partial<JobRecord> = {}): JobRecord {
   return {
     id: 'job-1',
     productName: '陶瓷滤杯',
-    provider: 'mock',
+    provider: 'openai',
     status: 'running',
     createdAt: 1,
     compiled,

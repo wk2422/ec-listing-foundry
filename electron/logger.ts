@@ -3,6 +3,27 @@ import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { format } from 'node:util';
 
+const SECRET_PATTERN = /((?:api[_-]?key|authorization|proxy[_-]?authorization|token|secret)\s*[:=]\s*)(["']?)([^\s"',;}&]+)/gi;
+const BEARER_PATTERN = /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}/gi;
+const SK_PATTERN = /\b(?:sk|rk)-[A-Za-z0-9_-]{8,}\b/g;
+const PROMPT_PATTERN = /("?(?:prompt|prompts|promptText|提示词)"?\s*[:：]\s*)([\s\S]*)/i;
+const PROMPT_LOG_LIMIT = 200;
+
+/** 写盘前脱敏：密钥、Authorization 与完整提示词不得进入日志。 */
+export function redactForLog(line: string): string {
+  let redacted = line
+    .replace(BEARER_PATTERN, '$1 [REDACTED]')
+    .replace(SK_PATTERN, '[REDACTED]')
+    .replace(SECRET_PATTERN, (_match, prefix: string) => `${prefix}[REDACTED]`);
+  const prompt = redacted.match(PROMPT_PATTERN);
+  const promptPrefix = prompt?.[1] ?? '';
+  const promptValue = prompt?.[2] ?? '';
+  if (prompt?.index !== undefined && promptValue.length > PROMPT_LOG_LIMIT) {
+    redacted = `${redacted.slice(0, prompt.index + promptPrefix.length + PROMPT_LOG_LIMIT)}…[提示词已截断]`;
+  }
+  return redacted;
+}
+
 export class Logger {
   private readonly file: string;
 
@@ -42,7 +63,7 @@ export class Logger {
   write(line: string): void {
     try {
       this.rotateIfNeeded();
-      appendFileSync(this.file, `[${new Date().toISOString()}] ${line}\n`, 'utf8');
+      appendFileSync(this.file, `[${new Date().toISOString()}] ${redactForLog(line)}\n`, 'utf8');
     } catch {
       // 日志不可写不能影响主流程
     }

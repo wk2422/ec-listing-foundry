@@ -4,11 +4,14 @@ import path from 'node:path';
 
 import { getRuntimePaths } from '../runtime/paths.js';
 
+import type { BillingPlan } from './pricing.js';
 import type { LlmProvider } from '../llm/types.js';
 
 export interface TextUsageEntry {
   provider: string;
   model: string;
+  /** 计费口径：标准 API / Coding Plan / Agent Plan；旧记录没有时按标准价统计。 */
+  plan?: BillingPlan;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
@@ -78,12 +81,14 @@ export async function recordTextUsage(
   provider: string,
   model: string,
   usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number },
+  plan?: BillingPlan,
 ): Promise<void> {
   const billingId = getBillingId();
   if (!billingId) return;
   const entry: TextUsageEntry = {
     provider,
     model: model || 'unknown',
+    ...(plan ? { plan } : {}),
     promptTokens: usage?.promptTokens ?? 0,
     completionTokens: usage?.completionTokens ?? 0,
     totalTokens: usage?.totalTokens ?? 0,
@@ -103,10 +108,16 @@ export function withTextUsageMeter(provider: LlmProvider): LlmProvider {
   return {
     id: provider.id,
     model: provider.model,
+    ...(provider.billingPlan ? { billingPlan: provider.billingPlan } : {}),
     async chat(request) {
       const result = await provider.chat(request);
       try {
-        await recordTextUsage(provider.id, provider.model ?? 'unknown', result.usage);
+        await recordTextUsage(
+          provider.id,
+          provider.model ?? 'unknown',
+          result.usage,
+          provider.billingPlan,
+        );
       } catch {
         // 计费写入失败不能影响正常生成
       }

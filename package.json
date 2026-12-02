@@ -2,8 +2,8 @@
   "name": "ec-listing-foundry",
   "version": "0.1.0",
   "private": true,
-  "productName": "ListingFoundry",
-  "description": "套图工坊（ListingFoundry）· 单机版电商套图工作台：Electron + 本地 HTTP 服务 + SQLite",
+  "productName": "ec-listing-foundry",
+  "description": "套图工坊（ec-listing-foundry）· 单机版电商套图工作台：Electron + 本地 HTTP 服务 + SQLite",
   "main": "dist/main.cjs",
   "engines": {
     "node": ">=22.13.0"

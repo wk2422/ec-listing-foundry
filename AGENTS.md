@@ -17,7 +17,7 @@
 
 ## 3. 能力开关，不做供应商判断
 
-- 禁止：`if (provider.id === 'mock' | 'ark' | 'sensenova' | 'openai' | 'task')`。
+- 禁止：`if (provider.id === 'ark' | 'sensenova' | 'openai' | 'task')`。
 - 正确做法：在 `ImageProvider` / `LlmProvider` 或其配置上声明能力，例如 `simulatedDelayMs`、`supportsReferenceImages`、`jsonMode`、`sizeFor`。
 - 新增能力时，先问“这是模型能力还是实验配置”，把它做成显式开关。
 
@@ -66,7 +66,7 @@
 
 - 数据/资源路径唯一出口是 `src/lib/runtime/paths.ts`；`server/app.ts` 与 `src/lib/*` 不得再出现 `process.cwd()`（CLI 入口 `server/index.ts`、`src/lib/runtime/`、`src/lib/db/` 例外）。
 - 桌面版由 Electron 主进程**显式传入** `dataRoot` / `assetsRoot`，不读取 `ECOM_DATA_DIR` / `ECOM_ASSETS_DIR`；这两个变量只保留给 CLI/dev 与测试。
-- `dataRoot` 可写：DB / uploads / jobs / billing / config / logs / backups；`assetsRoot` 只读：品类包 / 模板 / 规则 / schemas / manifest / db migrations。两者必须同时传，只传一个会回退到同一目录。
+- `dataRoot` 可写：DB / uploads / jobs / billing / metrics（本地耗时统计，仅用于估算倒计时）/ config / logs / backups；`assetsRoot` 只读：品类包 / 模板 / 规则 / schemas / manifest / db migrations。两者必须同时传，只传一个会回退到同一目录。
 
 ### 9.2 SQLite
 
@@ -86,8 +86,8 @@
 
 - 配置读取顺序：DB `app_configs` → `config/*.enc` → 环境变量 → 默认值；保存时 DB 成功即完成，DB 失败才写本地加密文件，并在 `storage` 字段体现。
 - 密钥优先 `safeStorage`（Windows DPAPI / Linux keyring），不可用才回退 `config/.secret`（0600）；明文密钥不得进 DB、日志、备份。
-- 系统设置保存网络代理后，`getRuntimeModelEnv()` 负责注入/删除 `ECOM_LLM_PROXY` / `ECOM_IMAGE_PROXY`；直连必须删除旧变量，代理失败明确报错，不静默直连。
-- 导出备份只含 DB（清空 `app_configs`）+ jobs + billing；uploads/config/logs/profile/backups 不纳入，manifest 标注 `configStripped: true`。
+- 网络代理默认关闭；开关打开后才配置 HTTP(S) 代理。`getRuntimeModelEnv()` 负责注入/删除 `ECOM_LLM_PROXY` / `ECOM_IMAGE_PROXY`；关闭或直连必须删除旧变量，代理失败明确报错，不静默直连。
+- 导出备份只含 DB（清空 `app_configs`）+ jobs + billing；uploads/config/logs/profile/backups 不纳入，manifest 标注 `configStripped: true`；入口为「系统设置 → 备份与恢复」或应用菜单，路径由桌面回调的原生对话框选择，页面不提交路径。
 - 恢复备份必须先关闭服务与 SQLite 连接；先校验 manifest/sha256/integrity/schema 版本，再把当前库快照到 `backups/pre-restore-*.db`，旧 `jobs/billing/config` 改名保留，config 不随备份恢复；全部成功后写 `.restore-pending.json`，首启提示后删除。
 - 恢复后缺上传图导致的任务不得静默续跑：用 `planJobResume()` 标记 `blocked` 并提示重新上传。
 - 生成前用 `src/lib/storage/space.ts` 检查 dataRoot 剩余空间（至少 512MB），不足返回 507，不阻塞 CLI 之外的启动。

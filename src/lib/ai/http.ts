@@ -6,11 +6,15 @@ export interface OpenAICompatibleImageConfig {
   apiKey: string;
   model: string;
   sizeFor: (ratio: ImageRatio) => string;
+  /** 可选的高清尺寸映射；返回 undefined 表示该比例保持常规尺寸。 */
+  hdSizeFor?: (ratio: ImageRatio) => string | undefined;
   fetchImpl?: typeof fetch;
   /** 可选 HTTP 代理，用于需要代理才能访问的端点。 */
   proxy?: ProxyConfig;
   /** 是否支持产品锁定参考图（如方舟 Seedream；gpt-image 不支持）。 */
   supportsReferenceImages?: boolean;
+  /** 账单计费口径（方舟接入方式）；写到 meta 供账单按 AFP 或标准价结算。 */
+  billingPlan?: 'standard' | 'coding' | 'agent';
 }
 
 export type FetchLike = (url: string, init?: Record<string, unknown>) => Promise<{
@@ -24,6 +28,33 @@ export type FetchLike = (url: string, init?: Record<string, unknown>) => Promise
 
 function defaultFetch(): FetchLike {
   return globalThis.fetch as unknown as FetchLike;
+}
+
+/** 生成记录里的元信息：账单需要实际尺寸与参考图张数才能按像素档位或 AFP 计费。 */
+function imageMeta(
+  id: ImageProviderId,
+  config: OpenAICompatibleImageConfig,
+  size: string,
+  request: ImageGenerateRequest,
+): Record<string, unknown> {
+  const referenceCount = request.referenceImages?.length ?? 0;
+  return {
+    provider: id,
+    model: config.model,
+    size,
+    pixels: parseSizePixels(size),
+    ...(referenceCount ? { referenceCount } : {}),
+    ...(config.billingPlan ? { billingPlan: config.billingPlan } : {}),
+  };
+}
+
+/** 把 2048x2048 解析成像素数；非法尺寸返回 0，账单会标为未计价。 */
+function parseSizePixels(size: string): number {
+  const match = /^(\d+)x(\d+)$/i.exec(String(size ?? '').trim());
+  if (!match) return 0;
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  return width > 0 && height > 0 ? width * height : 0;
 }
 
 /**
@@ -44,10 +75,13 @@ export function createOpenAICompatibleImageProvider(
     id,
     model: config.model,
     async generate(request: ImageGenerateRequest): Promise<ImageGenerateResult> {
+      const size = request.hdImages
+        ? config.hdSizeFor?.(request.ratio) ?? config.sizeFor(request.ratio)
+        : config.sizeFor(request.ratio);
       const body: Record<string, unknown> = {
         model: config.model,
         prompt: request.prompt,
-        size: config.sizeFor(request.ratio),
+        size,
         n: 1,
       };
       if (request.quality) body.quality = request.quality;
@@ -80,7 +114,7 @@ export function createOpenAICompatibleImageProvider(
         return {
           image: Buffer.from(item.b64_json, 'base64'),
           mime: 'image/png',
-          meta: { provider: id, model: config.model },
+          meta: imageMeta(id, config, size, request),
         };
       }
       if (item.url) {
@@ -89,7 +123,7 @@ export function createOpenAICompatibleImageProvider(
         return {
           image: Buffer.from(await imageResponse.arrayBuffer()),
           mime,
-          meta: { provider: id, model: config.model, url: item.url },
+          meta: { ...imageMeta(id, config, size, request), url: item.url },
         };
       }
       throw new Error(`${id} 返回结果缺少图片数据`);

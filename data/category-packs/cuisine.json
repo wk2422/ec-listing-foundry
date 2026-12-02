@@ -1,0 +1,360 @@
+{
+  "$schema": "../schemas/category-pack.schema.json",
+  "key": "cuisine",
+  "name": "美食/餐饮",
+  "version": "1.0.0",
+  "status": "active",
+  "maturity": "deep",
+  "description": "菜品、熟食、卤味、半成品菜、火锅/烧烤与餐饮套餐。先让人想吃，再用食材、分量、复热/出餐方式和食用场景完成购买理由；功效、产地、有机、手工现做等词必须有证据。",
+  "aliases": [
+    "美食",
+    "餐饮",
+    "菜品",
+    "熟食",
+    "卤味",
+    "半成品菜",
+    "火锅",
+    "烧烤",
+    "地方菜",
+    "家常菜",
+    "汤品",
+    "面点",
+    "外卖"
+  ],
+  "decisionPath": [
+    {
+      "step": 1,
+      "key": "appetite",
+      "question": "看着想吃吗？",
+      "weight": 0.3,
+      "signals": [
+        "色泽",
+        "油润度",
+        "食材形态",
+        "摆盘",
+        "份量"
+      ]
+    },
+    {
+      "step": 2,
+      "key": "ingredient_quality",
+      "question": "食材是否真实、新鲜？",
+      "weight": 0.3,
+      "signals": [
+        "主料",
+        "配料",
+        "切配",
+        "新鲜度",
+        "过敏原"
+      ]
+    },
+    {
+      "step": 3,
+      "key": "portion_price",
+      "question": "分量和价格是否划算？",
+      "weight": 0.2,
+      "signals": [
+        "净含量",
+        "固形物",
+        "几人份",
+        "单价",
+        "加料"
+      ]
+    },
+    {
+      "step": 4,
+      "key": "reheat_delivery",
+      "question": "复热/出餐和配送是否省心？",
+      "weight": 0.2,
+      "signals": [
+        "复热方式",
+        "出餐步骤",
+        "保存条件",
+        "配送时效",
+        "餐盒"
+      ]
+    }
+  ],
+  "sellingDimensions": [
+    {
+      "key": "taste",
+      "name": "口感/风味",
+      "question": "好吃在哪里？",
+      "priority": 1,
+      "evidenceHints": [
+        "试吃描述",
+        "食材特写",
+        "油润/汤汁状态",
+        "风味层次"
+      ],
+      "description": "用具体风味、口感和食材状态，不用“超级好吃”。"
+    },
+    {
+      "key": "ingredient",
+      "name": "食材/配料",
+      "question": "主料和配料是否真实？",
+      "priority": 2,
+      "evidenceHints": [
+        "主料实拍",
+        "配料表",
+        "切配细节",
+        "过敏原"
+      ],
+      "description": "食材和配料必须能从图片或包装信息中找到依据。"
+    },
+    {
+      "key": "craft",
+      "name": "做法/工艺",
+      "question": "做法是否带来差异？",
+      "priority": 3,
+      "evidenceHints": [
+        "炒制/炖煮画面",
+        "调味过程",
+        "出餐步骤",
+        "厨房实拍"
+      ],
+      "description": "工艺要能解释风味、口感或复热后的状态。"
+    },
+    {
+      "key": "portion",
+      "name": "分量/规格",
+      "question": "一份够不够吃？",
+      "priority": 4,
+      "evidenceHints": [
+        "净含量",
+        "固形物含量",
+        "几人份",
+        "餐盒尺寸"
+      ],
+      "description": "分量必须写具体规格，不用“超值大份”代替。"
+    },
+    {
+      "key": "convenience",
+      "name": "复热/食用便捷",
+      "question": "在家做/复热是否方便？",
+      "priority": 5,
+      "evidenceHints": [
+        "复热方式",
+        "加热时间",
+        "出餐步骤",
+        "保存条件"
+      ],
+      "description": "复热方式要可执行，不能承诺“几分钟就好”除非有依据。"
+    },
+    {
+      "key": "delivery",
+      "name": "包装/配送",
+      "question": "送到手是否完好？",
+      "priority": 6,
+      "evidenceHints": [
+        "餐盒实拍",
+        "密封方式",
+        "冷链/保温",
+        "配送时效"
+      ],
+      "description": "包装和配送信息必须真实，不能脑补保温箱或全程冷链。"
+    }
+  ],
+  "mainSlotPolicy": {
+    "core": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "optional": [
+      "package",
+      "size",
+      "steps",
+      "second_selling_point"
+    ],
+    "defaultOrder": [
+      "packshot",
+      "angle45",
+      "detail",
+      "selling_point",
+      "scene"
+    ],
+    "platformHints": {
+      "taobao": [
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene",
+        "packshot"
+      ],
+      "jd": [
+        "packshot",
+        "angle45",
+        "selling_point",
+        "detail",
+        "scene"
+      ],
+      "pdd": [
+        "packshot",
+        "selling_point",
+        "angle45",
+        "detail",
+        "scene"
+      ],
+      "douyin": [
+        "scene",
+        "selling_point",
+        "angle45",
+        "detail",
+        "packshot"
+      ],
+      "1688": [
+        "packshot",
+        "selling_point",
+        "scene",
+        "detail",
+        "angle45"
+      ],
+      "amazon": [
+        "packshot",
+        "angle45",
+        "detail",
+        "scene",
+        "selling_point"
+      ]
+    },
+    "maxCorePlusOptional": 8
+  },
+  "detailRecipe": {
+    "core": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package"
+    ],
+    "conditional": [
+      {
+        "role": "trust",
+        "enableWhen": "有真实经营许可、检测报告、食材溯源或门店证明",
+        "defaultOn": false,
+        "evidenceRequired": true,
+        "fallbackRole": "guidance"
+      },
+      {
+        "role": "delivery",
+        "enableWhen": "复热、保鲜、配送或售后影响购买",
+        "defaultOn": true,
+        "evidenceRequired": false,
+        "fallbackRole": "guidance"
+      }
+    ],
+    "optional": [
+      "brand",
+      "faq"
+    ],
+    "defaultOrder": [
+      "hero",
+      "specs",
+      "benefits",
+      "scenarios",
+      "structure",
+      "parameters",
+      "guidance",
+      "package",
+      "trust",
+      "delivery"
+    ],
+    "minScreens": 8,
+    "maxScreens": 11,
+    "mergeRules": [
+      "包装并入交付：餐盒说明较少时，包装并入交付屏",
+      "品牌并入首屏：品牌故事短时，品牌信息并入首屏",
+      "FAQ 并入选购：问题少于 3 条时，FAQ 并入选购屏",
+      "信任并入交付：无检测但经营许可/食材信息可证明时，信任并入交付屏"
+    ]
+  },
+  "compliance": {
+    "bannedClaims": [
+      "最好吃",
+      "第一品牌",
+      "治疗",
+      "降血糖",
+      "抗癌",
+      "减肥",
+      "绝对安全",
+      "现做现发",
+      "秘制",
+      "独家配方"
+    ],
+    "forbiddenWithoutEvidence": [
+      "有机",
+      "零添加",
+      "无糖",
+      "低GI",
+      "地理标志",
+      "绿色食品",
+      "非转基因",
+      "进口",
+      "野生",
+      "无农残",
+      "手工现做",
+      "现炒现发"
+    ],
+    "requiredDisclaimers": [
+      "图片为烹饪/食用示意，产品以实物为准",
+      "过敏原以包装或门店标识为准",
+      "复热方式、保存条件与配送时效以实际说明为准"
+    ],
+    "platformNotes": [
+      "餐饮/熟食类目需展示食品经营许可或生产许可信息（如平台要求）",
+      "不得暗示保健/治疗功效",
+      "半成品菜需明确复热方式、保存条件与配送边界"
+    ],
+    "aiLabelRequired": true
+  },
+  "copyTone": {
+    "tone": "有食欲、生活化、利益直白",
+    "voice": [
+      "先感官后理性",
+      "用具体食材和口感词",
+      "场景化但不煽情"
+    ],
+    "do": [
+      "写清主料、风味、分量",
+      "用真实食用/复热场景",
+      "给出保存和复热建议"
+    ],
+    "dont": [
+      "用“最好吃/第一”",
+      "承诺健康功效",
+      "编造产地/有机/手工现做"
+    ],
+    "headlineStyle": "食材/口感 + 具体场景，中文 ≤12 字",
+    "bulletStyle": "一条一个感官或事实点，每条 ≤8 字"
+  },
+  "fewShots": [
+    {
+      "id": "cuisine-fs-001",
+      "product": "金椒鱼半成品菜",
+      "inputSummary": "鱼片带皮，干辣椒、香菜、葱段，金属盆装，净含量约 800 g，复热后食用；无有机认证。",
+      "expectedDecisionPath": [
+        "appetite",
+        "ingredient_quality",
+        "portion_price",
+        "reheat_delivery"
+      ],
+      "expectedDetailRoles": [
+        "hero",
+        "specs",
+        "benefits",
+        "parameters",
+        "structure",
+        "scenarios",
+        "guidance",
+        "delivery"
+      ],
+      "notes": "无有机认证不写有机；'手工现做'没有证据不写；复热方式需按实际说明，不承诺即食。"
+    }
+  ]
+}

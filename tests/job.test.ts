@@ -4,13 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import type { ImageProvider } from '../src/lib/ai/types.js';
+import type { ImageGenerateRequest, ImageProvider } from '../src/lib/ai/types.js';
 import type { CompileResult } from '../src/lib/compile/types.js';
 import { runGenerateJob } from '../src/lib/job/queue.js';
-import { listJobRecords, loadJobRecord, saveJobRecord } from '../src/lib/job/store.js';
+import { listJobRecords, loadJobRecord, newJobId, saveJobRecord } from '../src/lib/job/store.js';
 
 const provider: ImageProvider = {
-  id: 'mock',
+  id: 'openai',
   async generate() {
     return { image: Buffer.from('fake-png'), mime: 'image/png', meta: {} };
   },
@@ -57,6 +57,29 @@ test('runGenerateJob 生成后通过 saveImage 回调落盘为 URL', async () =>
   assert.ok(saved[0]!.startsWith('data:image/png;base64,'));
 });
 
+test('runGenerateJob 把高清开关透传给每张图的生图提供方', async () => {
+  const requests: ImageGenerateRequest[] = [];
+  const capture: ImageProvider = {
+    id: 'openai',
+    async generate(request) {
+      requests.push(request);
+      return { image: Buffer.from('fake-png'), mime: 'image/png', meta: {} };
+    },
+  };
+
+  await runGenerateJob({
+    id: 'j-hd',
+    productName: '高清测试',
+    provider: capture,
+    compiled: compiled(1),
+    concurrency: 1,
+    hdImages: true,
+  });
+
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.hdImages, true);
+});
+
 test('saveImage 回调抛错时回退保留 data URL', async () => {
   const result = await runGenerateJob({
     id: 'j2',
@@ -76,7 +99,7 @@ test('saveImage 回调抛错时回退保留 data URL', async () => {
 test('单张失败后自动重试一次，第二次成功则任务成功', async () => {
   let calls = 0;
   const flaky: ImageProvider = {
-    id: 'mock',
+    id: 'openai',
     async generate() {
       calls += 1;
       if (calls === 1) throw new Error('临时失败');
@@ -102,7 +125,7 @@ test('单张失败后自动重试一次，第二次成功则任务成功', async
 test('单张重试后仍失败时标记失败，不影响其他图位', async () => {
   let calls = 0;
   const failing: ImageProvider = {
-    id: 'mock',
+    id: 'openai',
     async generate() {
       calls += 1;
       throw new Error('持续失败');
@@ -149,7 +172,7 @@ test('saveJobRecord 落盘并可 list/load，含路径穿越防护', async () =>
       dir,
     );
     await saveJobRecord(
-      { id: 'j2', productName: '杯子2', provider: 'mock', status: 'failed', createdAt: 2000, items: [] },
+      { id: 'j2', productName: '杯子2', provider: 'openai', status: 'failed', createdAt: 2000, items: [] },
       dir,
     );
 
@@ -169,10 +192,16 @@ test('saveJobRecord 落盘并可 list/load，含路径穿越防护', async () =>
   }
 });
 
+test('任务编号为 8 位大写字母数字', () => {
+  const ids = new Set(Array.from({ length: 20 }, () => newJobId()));
+  assert.equal(ids.size, 20);
+  for (const id of ids) assert.match(id, /^[A-Z0-9]{8}$/);
+});
+
 test('runGenerateJob 支持 completed 跳过已完成图位（中断续跑）', async () => {
   let generateCount = 0;
   const countingProvider: ImageProvider = {
-    id: 'mock',
+    id: 'openai',
     async generate() {
       generateCount += 1;
       return { image: Buffer.from('fake'), mime: 'image/png', meta: {} };

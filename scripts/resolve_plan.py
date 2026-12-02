@@ -265,7 +265,7 @@ def main() -> int:
     ap.add_argument("--template", default=DEFAULT_TEMPLATE)
     ap.add_argument("--json", action="store_true", help="输出完整 JSON 计划")
     ap.add_argument("--out", help="把完整 JSON 计划写到文件")
-    ap.add_argument("--check-all", action="store_true", help="检查 10 包 × 6 平台")
+    ap.add_argument("--check-all", action="store_true", help="检查 11 包 × 6 平台")
     args = ap.parse_args()
 
     if args.check_all:

@@ -4,8 +4,6 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { createMockImageProvider } from '../src/lib/ai/mock.js';
-
 const ROOT = process.cwd();
 
 async function read(relative: string): Promise<string> {
@@ -114,8 +112,4 @@ test('业务层不得读取 PROXY_* 等网络代理环境变量', async () => {
     const source = await read(file);
     assert.equal(/process\.env\.(?:PROXY_|TASK_)/.test(source), false, `${file} 不应直接读取代理/任务环境变量`);
   }
-});
-
-test('Mock 延迟通过能力字段提供', () => {
-  assert.equal(createMockImageProvider().simulatedDelayMs, 120);
 });

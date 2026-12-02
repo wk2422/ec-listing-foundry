@@ -4,7 +4,7 @@
 
 当前包含：
 
-- 10 个品类策略包
+- 11 个品类策略包
 - 1 个通用模板（5 核心主图位 + 8 可选位 + 16 个详情角色）
 - 6 个平台规则
 - 3 份由数据展开出的示例计划
@@ -18,9 +18,10 @@
 
 ```
 data/
-├── category-packs/          # 10 个品类包，一个品类一个文件
+├── category-packs/          # 11 个品类包，一个品类一个文件
 │   ├── industrial.json
 │   ├── food.json
+│   ├── cuisine.json
 │   ├── home.json
 │   ├── apparel.json
 │   ├── beauty.json
@@ -56,7 +57,7 @@ TypeScript 侧代码：
 - [`src/lib/data/schemas.ts`](../src/lib/data/schemas.ts)：Zod 契约，字段语义与 `data/schemas/*.json` 对齐；
 - [`src/lib/data/catalog.ts`](../src/lib/data/catalog.ts)：读 manifest、校验 sha256、parse 全部配置；
 - [`src/lib/plan/resolve.ts`](../src/lib/plan/resolve.ts)：模板 + 品类包 + 平台 → EffectivePlan，支持 `subOverrides`；
-- [`prisma/seed.ts`](../prisma/seed.ts)：幂等 upsert 10 包 / 1 模板 / 6 平台规则。
+- `prisma/seed.ts`（开发期）：幂等 upsert 11 包 / 1 模板 / 6 平台规则。
 
 ---
 
@@ -83,12 +84,13 @@ TypeScript 侧代码：
 
 ---
 
-## 3. 十个品类包
+## 3. 十一个品类包
 
 | 包 | 品类 | 深度 | 卖点维度 | 默认详情配方 | 屏数 |
 | --- | --- | --- | ---: | --- | --- |
 | `industrial` | 工业品 | deep | 6 | 首屏 / 规格 / 卖点 / 参数 / 结构 / 场景 / 选购 / 对比 / 服务 / 交付 | 8–10 |
 | `food` | 食品饮料 | deep | 6 | 首屏 / 规格 / 卖点 / 成分 / 工艺 / 场景 / 选购 / 信任 / 交付 / 包装 | 8–11 |
+| `cuisine` | 美食/餐饮 | deep | 6 | 首屏 / 规格 / 卖点 / 食材 / 做法 / 场景 / 复热 / 配送 / 包装 / 信任 | 8–11 |
 | `home` | 家居生活 | deep | 6 | 首屏 / 规格 / 卖点 / 参数 / 工艺 / 场景 / 选购 / 包装 / 交付 / 保养 | 8–11 |
 | `apparel` | 服饰鞋包 | deep | 6 | 首屏 / 规格 / 卖点 / 面料 / 工艺 / 场景 / 选购 / 搭配 / 保养 / 交付 | 8–11 |
 | `beauty` | 美妆个护 | standard | 6 | 首屏 / 规格 / 卖点 / 成分 / 质地用法 / 场景 / 选购 / 信任 / 交付 / FAQ | 8–12 |
@@ -113,7 +115,7 @@ TypeScript 侧代码：
 
 ### 深度分层
 
-- **4 个深包**：工业、食品、家居、服饰。购买决策路径和详情配方更细。
+- **5 个深包**：工业、食品、美食、家居、服饰。购买决策路径和详情配方更细。
 - **6 个标准包**：美妆、3C、母婴、宠物、珠宝、运动。结构完整，配方覆盖 10–11 屏。
 - 视觉策略与逐图内容由 AI 生成；数据层只负责品类常识、合规红线和图位结构，不再用候选数量衡量成熟度。
 
@@ -173,7 +175,7 @@ python3 scripts/resolve_plan.py --pack home --platform amazon --evidence
 python3 scripts/resolve_plan.py --check-all
 ```
 
-`--check-all` 已跑通 **10 包 × 6 平台 × 2 证据模式 = 120 种组合**，全部满足核心位/核心角色/屏数/白底位约束。
+`--check-all` 已跑通 **11 包 × 6 平台 × 2 证据模式 = 132 种组合**，全部满足核心位/核心角色/屏数/白底位约束。
 
 ---
 

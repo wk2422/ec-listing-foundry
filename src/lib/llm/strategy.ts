@@ -6,6 +6,7 @@ import type { ResolvedPlan } from '../plan/resolve.js';
 import {
   PromptContentSchema,
   VisualStrategySchema,
+  VisualStrategyUnitSchema,
   type ProductBrief,
   type PromptContent,
   type SelectedSellingPoint,
@@ -70,7 +71,13 @@ function unitMetas(plan: ResolvedPlan): UnitMeta[] {
 }
 
 function formatZod(error: z.ZodError): string[] {
-  return error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`);
+  return error.issues.map((issue) => {
+    const label = issue.path.join('.') || '<root>';
+    if (issue.code === 'invalid_type' && issue.received === 'undefined') {
+      return `${label}: 缺少字段`;
+    }
+    return `${label}: ${issue.message}`;
+  });
 }
 
 function normalize(text: string): string {
@@ -143,14 +150,8 @@ function validateStrategy(
   if (issues.length) throw new LlmStrategyError('视觉策略校验失败', issues);
 }
 
-function strategyPrompt(input: StrategyGenerationInput, metas: UnitMeta[]): string {
+function strategyContext(input: StrategyGenerationInput): string {
   const { brief, pack, platform, template } = input;
-  const unitLines = metas
-    .map(
-      (meta, index) =>
-        `${index + 1}. ${meta.unitKey}（${meta.kind}/${meta.role} ${meta.name}，比例 ${meta.ratio}）`,
-    )
-    .join('\n');
   const sellingLines = input.selling.map((point, index) => `${index + 1}. ${point.text}`).join('\n');
   const decisionLines = pack.decisionPath
     .map((step) => `${step.step}. ${step.question}（权重 ${step.weight}）`)
@@ -158,7 +159,6 @@ function strategyPrompt(input: StrategyGenerationInput, metas: UnitMeta[]): stri
   const dimensionLines = pack.sellingDimensions
     .map((dimension) => `- ${dimension.name}：${dimension.question}`)
     .join('\n');
-
   return `商品名称：${brief.name}
 品类：${pack.name}（${pack.key}）
 平台：${platform.name}（${platform.key}）
@@ -188,12 +188,25 @@ ${dimensionLines}
 - 没有依据不能写：${pack.compliance.forbiddenWithoutEvidence.join('、')}。
 
 模板护栏：
-${template.guards.map((guard) => `- ${guard}`).join('\n')}
+${template.guards.map((guard) => `- ${guard}`).join('\n')}`;
+}
+
+function unitLines(metas: UnitMeta[]): string {
+  return metas
+    .map(
+      (meta, index) =>
+        `${index + 1}. ${meta.unitKey}（${meta.kind}/${meta.role} ${meta.name}，比例 ${meta.ratio}）`,
+    )
+    .join('\n');
+}
+
+function strategyPrompt(input: StrategyGenerationInput, metas: UnitMeta[]): string {
+  return `${strategyContext(input)}
 
 请输出一套完整视觉策略，规则：
 - 只输出 JSON，不要输出解释或 Markdown。
 - units 必须与下面图位一一对应，不能多、不能少、不能重复：
-${unitLines}
+${unitLines(metas)}
 - 每个图位只讲一个卖点；sellingPoint 必须原样来自“用户选中的卖点”。图位数不超过卖点数时，不能重复卖点。
 - 视觉主题要具体，能从商品描述里找到依据；不要写“高级感、极致、完美”这类空话。
 - 色板 3–6 个颜色，必须包含主色和中性色；背景色必须出现在色板里；色值用 #RRGGBB。
@@ -236,6 +249,19 @@ ${unitLines}
 
 function retryMessage(issues: string[]): string {
   return `上次输出未通过校验：${issues.join('；')}。请修正后只输出完整 JSON，不要解释或 Markdown。`;
+}
+
+function isEmptyObject(value: unknown): boolean {
+  return !value
+    || typeof value !== 'object'
+    || Array.isArray(value)
+    || Object.keys(value as Record<string, unknown>).length === 0;
+}
+
+function looksLikeStrategy(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const obj = value as Record<string, unknown>;
+  return ['rationale', 'theme', 'palette', 'units'].some((key) => key in obj);
 }
 
 function rawForRetry(text: string, raw: unknown): string {
@@ -310,17 +336,34 @@ export async function generateVisualStrategy(
       messages:
         attempt === 0
           ? baseMessages
-          : [
-              ...baseMessages,
-              { role: 'assistant' as const, content: priorRaw },
-              { role: 'user' as const, content: retryMessage(lastError?.issues ?? []) },
-            ],
+          : priorRaw
+            ? [
+                ...baseMessages,
+                { role: 'assistant' as const, content: priorRaw },
+                { role: 'user' as const, content: retryMessage(lastError?.issues ?? []) },
+              ]
+            : [
+                ...baseMessages,
+                {
+                  role: 'user' as const,
+                  content: `${retryMessage(lastError?.issues ?? [])} 上次响应为空，请直接输出完整 JSON 对象。`,
+                },
+              ],
       temperature: STRATEGY_TEMPERATURE,
-      maxTokens: 6000,
+      maxTokens: 10000,
       json: true,
     });
 
     const raw = result.json ?? safeParseObject(result.text);
+    if (isEmptyObject(raw) || !looksLikeStrategy(raw)) {
+      lastError = new LlmStrategyError('视觉策略格式不合法', [
+        isEmptyObject(raw)
+          ? '模型没有返回 JSON 对象（响应可能为空、被截断，或该模型不支持 response_format）'
+          : '模型返回的 JSON 不是视觉策略（缺少 rationale / theme / palette / units）',
+      ]);
+      priorRaw = result.text.trim();
+      continue;
+    }
     try {
       const parsed = VisualStrategySchema.parse(normalizeStrategyRaw(raw));
       validateStrategy(parsed, input, metas);
@@ -338,6 +381,175 @@ export async function generateVisualStrategy(
   }
 
   throw lastError ?? new LlmStrategyError('视觉策略生成失败');
+}
+
+const GlobalStrategySchema = VisualStrategySchema.omit({ units: true });
+
+function globalStrategyPrompt(input: StrategyGenerationInput): string {
+  return `${strategyContext(input)}
+
+请只输出全局视觉策略，不要输出 units。规则：
+- 只输出 JSON，不要输出解释或 Markdown。
+- 视觉主题要具体，能从商品描述里找到依据；不要写“高级感、极致、完美”这类空话。
+- 色板 3–6 个颜色，必须包含主色和中性色；背景色必须出现在色板里；色值用 #RRGGBB。
+- 光线要写清方向、软硬、色温倾向；材质要写真实材质，不要凭空发明。
+- avoid 写这套图不能出现的东西；consistencyRules 写所有图必须共享的规则。
+- 不得编造认证、检测、参数、功效、产地、价格；商品描述没有的具体数值不要写。
+- 底图不生成任何文字、水印、logo、标签、促销角标。
+
+输出 JSON 结构：
+{
+  "rationale": "为什么这套视觉适合这个商品、平台和卖点",
+  "theme": "一句话视觉主题",
+  "mood": ["氛围词1", "氛围词2"],
+  "background": { "hex": "#RRGGBB", "description": "背景材质与颜色" },
+  "palette": [
+    { "name": "颜色名", "hex": "#RRGGBB", "role": "primary" },
+    { "name": "颜色名", "hex": "#RRGGBB", "role": "neutral" }
+  ],
+  "light": "光线方向、软硬、色温、阴影",
+  "materials": ["真实材质1", "真实材质2"],
+  "texture": "纹理与质感要求",
+  "composition": ["构图原则1", "构图原则2"],
+  "avoid": ["不能出现的东西1"],
+  "consistencyRules": ["所有图共享的规则1"]
+}`;
+}
+
+function unitStrategyPrompt(
+  input: StrategyGenerationInput,
+  global: Omit<VisualStrategy, 'units'>,
+  metas: UnitMeta[],
+): string {
+  return `${strategyContext(input)}
+
+已确认的全局视觉策略：
+${JSON.stringify(global)}
+
+需要写策略的图位：
+${unitLines(metas)}
+
+请为这些图位输出 units 数组，规则：
+- 只输出 JSON，不要输出解释或 Markdown。
+- units 必须与上面图位一一对应，不能多、不能少、不能重复。
+- 每个图位只讲一个卖点；sellingPoint 必须原样来自“用户选中的卖点”。图位数不超过卖点数时，不能重复卖点。
+- focus、proof、rationale 要具体，能对应到商品描述；不要写空话。
+- 白底图位（role=packshot）按“商品抠图”理解：不写台面、道具、布光故事。
+
+输出 JSON 结构：
+{
+  "units": [
+    {
+      "unitKey": "图位 key",
+      "role": "图位角色",
+      "name": "图位名",
+      "sellingPoint": "必须原样来自用户选中的卖点",
+      "focus": "这张图具体讲什么",
+      "proof": "用什么画面证明这个卖点",
+      "rationale": "为什么这样拍"
+    }
+  ]
+}`;
+}
+
+export type StrategyPartialEvent =
+  | { type: 'global'; strategy: Omit<VisualStrategy, 'units'> }
+  | { type: 'units'; units: VisualStrategy['units'] };
+
+/** 先出全局策略，再并发分批生成图位策略；失败时由上层回退到单次生成。 */
+export async function generateVisualStrategyParallel(
+  provider: LlmProvider,
+  input: StrategyGenerationInput,
+  onEvent?: (event: StrategyPartialEvent) => void,
+): Promise<VisualStrategy> {
+  const metas = unitMetas(input.plan);
+  const globalResult = await provider.chat({
+    system:
+      '你是电商视觉策略师。你要根据商品描述、卖点、品类知识和平台规则，给出一套可执行的全局视觉策略。只输出 JSON，不编造商品信息。',
+    messages: [{ role: 'user', content: globalStrategyPrompt(input) }],
+    temperature: STRATEGY_TEMPERATURE,
+    maxTokens: 6000,
+    json: true,
+  });
+  const rawGlobal = globalResult.json ?? safeParseObject(globalResult.text);
+  if (!rawGlobal || typeof rawGlobal !== 'object' || Array.isArray(rawGlobal)) {
+    throw new LlmStrategyError('视觉策略格式不合法', ['全局策略没有返回 JSON 对象']);
+  }
+  const globalOnly = { ...(rawGlobal as Record<string, unknown>) };
+  delete globalOnly.units;
+  let global: Omit<VisualStrategy, 'units'>;
+  try {
+    global = GlobalStrategySchema.parse(normalizeStrategyRaw(globalOnly));
+  } catch (error) {
+    if (error instanceof z.ZodError) {
+      throw new LlmStrategyError('全局策略格式不合法', formatZod(error));
+    }
+    throw error;
+  }
+  onEvent?.({ type: 'global', strategy: global });
+
+  const chunkSize = 4;
+  const chunks: UnitMeta[][] = [];
+  for (let index = 0; index < metas.length; index += chunkSize) {
+    chunks.push(metas.slice(index, index + chunkSize));
+  }
+  const selected = new Set(input.selling.map((point) => normalize(point.text)));
+  const unitGroups = await Promise.all(
+    chunks.map(async (chunk) => {
+      let lastError: LlmStrategyError | null = null;
+      let priorRaw = '';
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const result = await provider.chat({
+          system:
+            '你是电商视觉策略师。你要根据已确认的全局视觉策略，为指定图位写具体策略。只输出 JSON，不改变商品外观，不编造商品信息。',
+          messages:
+            attempt === 0
+              ? [{ role: 'user' as const, content: unitStrategyPrompt(input, global, chunk) }]
+              : [
+                  { role: 'user' as const, content: unitStrategyPrompt(input, global, chunk) },
+                  ...(priorRaw ? [{ role: 'assistant' as const, content: priorRaw }] : []),
+                  { role: 'user' as const, content: retryMessage(lastError?.issues ?? []) },
+                ],
+          temperature: STRATEGY_TEMPERATURE,
+          maxTokens: 6000,
+          json: true,
+        });
+        const raw = result.json ?? safeParseObject(result.text);
+        const rawUnits = (normalizeStrategyRaw(raw) as { units?: unknown })?.units;
+        try {
+          const units = z.array(VisualStrategyUnitSchema).parse(rawUnits);
+          const expected = chunk.map((meta) => meta.unitKey);
+          const actual = units.map((unit) => unit.unitKey);
+          const issues: string[] = [];
+          const missing = expected.filter((key) => !actual.includes(key));
+          const extra = actual.filter((key) => !expected.includes(key));
+          if (new Set(actual).size !== actual.length) issues.push('图位重复');
+          if (missing.length) issues.push(`缺少图位：${missing.join(', ')}`);
+          if (extra.length) issues.push(`多出图位：${extra.join(', ')}`);
+          const unknown = units.filter((unit) => !selected.has(normalize(unit.sellingPoint)));
+          if (unknown.length) issues.push(`卖点不在用户选中范围内：${unknown.map((unit) => unit.sellingPoint).join(' / ')}`);
+          if (issues.length) throw new LlmStrategyError('图位策略校验失败', issues);
+          onEvent?.({ type: 'units', units });
+          return units;
+        } catch (error) {
+          if (error instanceof z.ZodError) {
+            lastError = new LlmStrategyError('图位策略格式不合法', formatZod(error));
+          } else if (error instanceof LlmStrategyError) {
+            lastError = error;
+          } else {
+            throw error;
+          }
+          priorRaw = rawForRetry(result.text, raw);
+        }
+      }
+      throw lastError ?? new LlmStrategyError('图位策略生成失败');
+    }),
+  );
+
+  const units = unitGroups.flat();
+  const full: VisualStrategy = { ...global, source: 'ai', units };
+  validateStrategy(full, input, metas);
+  return full;
 }
 
 function promptContentPrompt(input: PromptGenerationInput, metas: UnitMeta[]): string {

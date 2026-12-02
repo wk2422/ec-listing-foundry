@@ -38,6 +38,8 @@ export interface GenerateJobOptions {
   retryCount?: number;
   perItemDelayMs?: number;
   referenceImages?: string[];
+  /** 图位确认页「高清图片」开关；由具体生图提供方决定是否使用高清尺寸。 */
+  hdImages?: boolean;
   /** 可选：把每张成图的 data URL 落盘并返回可访问 URL；不传则保留 data URL。 */
   saveImage?: (dataUrl: string) => Promise<string>;
   /** 可选：已完成图位的成图 URL（unitKey → url），用于中断续跑时跳过已生成项。 */
@@ -114,6 +116,7 @@ export async function runGenerateJob(options: GenerateJobOptions): Promise<Gener
             prompt: prompt.prompt,
             negativePrompt: prompt.negativePrompt,
             ratio: prompt.ratio as ImageRatio,
+            hdImages: options.hdImages,
             unit: { role: prompt.role, name: prompt.name },
             visual: compiled.globalVisual,
             productName,

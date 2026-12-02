@@ -20,10 +20,11 @@ export interface SpaceCheck {
 
 export type StatfsLike = (target: string) => Promise<{ bavail: number | bigint; bsize: number | bigint }>;
 
-/** 生成所需空间估算：图位数 × 8MB + 64MB，且不低于 512MB。 */
-export function estimateGenerationBytes(promptCount: number): number {
+/** 生成所需空间估算：图位数 × 单张估算 + 64MB；高清图按 2 倍体积预留，且不低于 512MB。 */
+export function estimateGenerationBytes(promptCount: number, hdImages = false): number {
   const count = Math.max(1, Math.trunc(promptCount) || 1);
-  return Math.max(MIN_FREE_BYTES, count * PER_IMAGE_BYTES + BASE_BYTES);
+  const perImage = hdImages ? PER_IMAGE_BYTES * 2 : PER_IMAGE_BYTES;
+  return Math.max(MIN_FREE_BYTES, count * perImage + BASE_BYTES);
 }
 
 export function formatBytes(bytes: number): string {

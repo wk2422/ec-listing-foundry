@@ -9,6 +9,7 @@ import {
   createRuleDraft,
   createStrategy,
   PlanRequestError,
+  streamPrompts,
 } from '../src/lib/workflow/plan.js';
 import {
   contentsFor,
@@ -73,6 +74,67 @@ test('createStrategy 用 AI 生成整套视觉策略，图位与计划一一对�
   );
 });
 
+test('并行策略生成先发 init/global，再分批发 units', async () => {
+  const { catalog, template, plan } = await homeContext();
+  const brief = homeBrief();
+  const selling = homeSelling();
+  const strategy = strategyFor(plan, selling);
+  const provider: LlmProvider = {
+    id: 'sensenova',
+    async chat(request: ChatRequest) {
+      const content = String(request.messages[0]?.content ?? '');
+      if (content.includes('请只输出全局视觉策略')) {
+        return { text: '', json: strategy };
+      }
+      const keys = [...content.matchAll(/^\d+\.\s+([^\s（]+)（/gm)].map((match) => match[1]!);
+      return { text: '', json: { units: strategy.units.filter((unit) => keys.includes(unit.unitKey)) } };
+    },
+  };
+  const events: Array<{ type: string }> = [];
+
+  const result = await createStrategy(
+    catalog,
+    { brief, templateId: template.meta.id, selectedSellingPoints: selling },
+    { llmProvider: provider, parallel: true, onEvent: (event) => events.push(event) },
+  );
+
+  assert.equal(events[0]?.type, 'init');
+  assert.ok(events.some((event) => event.type === 'global'));
+  assert.ok(events.some((event) => event.type === 'units'));
+  assert.equal(result.strategy.units.length, plan.main.screenCount + plan.detail.screenCount);
+});
+
+test('策略模型返回空响应时给出明确错误而不是全字段 Required', async () => {
+  const { catalog, template } = await homeContext();
+  const brief = homeBrief();
+  const selling = homeSelling();
+  let calls = 0;
+  const provider: LlmProvider = {
+    id: 'sensenova',
+    async chat() {
+      calls += 1;
+      return { text: '' };
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      createStrategy(
+        catalog,
+        { brief, templateId: template.meta.id, selectedSellingPoints: selling },
+        { llmProvider: provider, retryDelaysMs: [0, 0] },
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof PlanRequestError);
+      assert.equal(error.code, 'STRATEGY_FAILED');
+      assert.match(error.message, /已自动重试 3 轮/);
+      assert.match(error.message, /有效 JSON/);
+      return true;
+    },
+  );
+  assert.ok(calls >= 3);
+});
+
 test('createPrompts 只编译参与提示词生成的图位，单张重写保留其它图位', async () => {
   const { catalog, template, plan } = await homeContext();
   const brief = homeBrief();
@@ -110,6 +172,35 @@ test('createPrompts 只编译参与提示词生成的图位，单张重写保留
     [...targets].sort(),
   );
   assert.equal(rewritten.contents.length, targets.length);
+});
+
+test('streamPrompts 按图位分块回传 partial，最终结果完整', async () => {
+  const { catalog, template, plan } = await homeContext();
+  const brief = homeBrief();
+  const selling = homeSelling();
+  const strategy = strategyFor(plan, selling);
+  const allContents = contentsFor(plan);
+  const provider: LlmProvider = {
+    id: 'sensenova',
+    async chat(request: ChatRequest) {
+      const content = String(request.messages[0]?.content ?? '');
+      const keys = [...content.matchAll(/^- ([^\s（]+)（/gm)].map((match) => match[1]!);
+      return { text: '', json: { units: allContents.filter((item) => keys.includes(item.unitKey)) } };
+    },
+  };
+  const events: Array<{ type: string }> = [];
+
+  const result = await streamPrompts(
+    catalog,
+    { brief, templateId: template.meta.id, selectedSellingPoints: selling, strategy },
+    { llmProvider: provider },
+    (event) => events.push(event),
+  );
+
+  assert.equal(events[0]?.type, 'init');
+  assert.ok(events.filter((event) => event.type === 'partial').length > 1);
+  assert.equal(result.contents.length, plan.main.screenCount + plan.detail.screenCount);
+  assert.equal(result.compiled.prompts.length, result.contents.length);
 });
 
 test('策略格式失败时带错误重试一次，第二次成功即返回', async () => {

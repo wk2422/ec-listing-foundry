@@ -8,8 +8,11 @@ import {
   buildRuleStrategy,
   generatePromptContents,
   generateVisualStrategy,
+  generateVisualStrategyParallel,
   LlmStrategyError,
+  type StrategyPartialEvent,
 } from '../llm/strategy.js';
+import { withRateLimitRetry } from '../llm/retry.js';
 import type { LlmProvider } from '../llm/types.js';
 import {
   resolveFromCatalog,
@@ -60,8 +63,19 @@ export interface CompiledResult {
   compiled: CompileResult;
 }
 
+export type StrategyStreamEvent =
+  | { type: 'init'; plan: ResolvedPlan; gate: GateResult; issues: string[] }
+  | { type: 'retry'; attempt: number; maxAttempts: number; message: string }
+  | StrategyPartialEvent;
+
 export interface CreatePlanOptions {
   llmProvider?: LlmProvider | null;
+  /** 桌面/CLI 的交互请求使用并发生成；测试默认走单次生成。 */
+  parallel?: boolean;
+  /** 流式接口使用：plan 确定后立刻回调 init，全局/图位完成时回调部分结果。 */
+  onEvent?: (event: StrategyStreamEvent) => void;
+  /** 整轮重试的等待时间；测试可传 0 避免拖慢用例。 */
+  retryDelaysMs?: number[];
 }
 
 function effectivePack(pack: CategoryPack, subCategory?: string): CategoryPack {
@@ -150,29 +164,69 @@ export async function createStrategy(
   const provider = options.llmProvider;
   if (!provider) {
     throw new PlanRequestError(
-      '未配置文本模型，无法生成视觉策略。请先在设置里配置模型，或手动生成规则草稿。',
+      '未配置文本模型，无法生成视觉策略。请先在设置里配置模型后重试。',
       'AI_UNAVAILABLE',
     );
   }
+  options.onEvent?.({ type: 'init', plan, gate, issues: validatePlan(plan) });
 
-  let strategy: VisualStrategy;
-  try {
-    strategy = await generateVisualStrategy(provider, {
-      brief: request.brief,
-      selling: request.selectedSellingPoints,
-      pack,
-      platform,
-      template,
-      plan,
-    });
-  } catch (error) {
-    if (error instanceof LlmStrategyError) {
-      throw new PlanRequestError('视觉策略生成失败', 'STRATEGY_FAILED', error.issues);
+  const strategyInput = {
+    brief: request.brief,
+    selling: request.selectedSellingPoints,
+    pack,
+    platform,
+    template,
+    plan,
+  };
+  const maxAttempts = 3;
+  let strategy: VisualStrategy | null = null;
+  let lastError: unknown;
+  let attemptsMade = 0;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    attemptsMade = attempt;
+    try {
+      if (options.parallel) {
+        try {
+          strategy = await generateVisualStrategyParallel(provider, strategyInput, options.onEvent);
+        } catch (error) {
+          // 并发生成格式异常时回退到原来的单次生成，避免功能不可用。
+          if (!(error instanceof LlmStrategyError)) throw error;
+          strategy = await generateVisualStrategy(provider, strategyInput);
+        }
+      } else {
+        strategy = await generateVisualStrategy(provider, strategyInput);
+      }
+      break;
+    } catch (error) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : String(error);
+      // 鉴权/Key 错误重试没有意义，直接给出配置提示。
+      if (/401|403|api key|authentication|鉴权|未配置文本模型/i.test(message)) break;
+      if (attempt >= maxAttempts) break;
+      options.onEvent?.({
+        type: 'retry',
+        attempt: attempt + 1,
+        maxAttempts,
+        message: message.slice(0, 160),
+      });
+      const delays = options.retryDelaysMs ?? [2_000, 5_000];
+      const rateLimited = /429|rate.?limit|too many requests|限流/i.test(message);
+      const delay = rateLimited ? (attempt === 1 ? 5_000 : 12_000) : delays[attempt - 1] ?? 3_000;
+      if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay));
     }
-    throw new PlanRequestError(
-      `视觉策略生成失败：${error instanceof Error ? error.message : '未知错误'}`,
-      'STRATEGY_FAILED',
-    );
+  }
+
+  if (!strategy) {
+    const detail = lastError instanceof Error ? lastError.message : String(lastError ?? '未知错误');
+    const issues = lastError instanceof LlmStrategyError ? lastError.issues : [];
+    const authFailed = /401|403|api key|authentication|鉴权|未配置文本模型/i.test(detail);
+    const message = authFailed
+      ? `视觉策略生成失败：${detail}。请检查「模型与密钥」中的接入方式、Base URL 和 Key，然后手动点击重新生成。`
+      : attemptsMade >= maxAttempts
+        ? `视觉策略生成失败：已自动重试 ${maxAttempts} 轮，仍没有得到有效 JSON。可能是模型超时、限流、响应被截断或该模型不支持 JSON 输出。请稍后手动点击「重新生成」，或在系统设置更换文本模型。`
+        : `视觉策略生成失败：${detail}。请稍后手动点击重新生成。`;
+    throw new PlanRequestError(message, 'STRATEGY_FAILED', [...new Set([detail, ...issues])].slice(0, 6));
   }
 
   return { plan, gate, issues: validatePlan(plan), strategy };
@@ -201,7 +255,7 @@ export async function createPrompts(
   const provider = options.llmProvider;
   if (!provider) {
     throw new PlanRequestError(
-      '未配置文本模型，无法生成提示词。请先在设置里配置模型，或手动生成规则草稿。',
+      '未配置文本模型，无法生成提示词。请先在设置里配置模型后重试。',
       'AI_UNAVAILABLE',
     );
   }
@@ -253,6 +307,134 @@ export async function createPrompts(
     );
   }
 
+  return { plan, gate, issues: validatePlan(plan), strategy: request.strategy, contents, compiled };
+}
+
+export type PromptStreamEvent =
+  | { type: 'init'; plan: ResolvedPlan; gate: GateResult; issues: string[] }
+  | { type: 'partial'; compiled: CompileResult; contents: PromptContent[] };
+
+/** 提示词流式生成：按图位分块并发请求，每完成一块就编译并回传该块提示词。 */
+export async function streamPrompts(
+  catalog: Catalog,
+  input: unknown,
+  options: CreatePlanOptions,
+  onEvent: (event: PromptStreamEvent) => void,
+): Promise<CompiledResult> {
+  const parsed = PromptRequestSchema.safeParse(input);
+  if (!parsed.success) {
+    throw new PlanRequestError(
+      '提示词请求不合法',
+      'INVALID_PROMPT_REQUEST',
+      parsed.error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`),
+    );
+  }
+  const request = parsed.data;
+  const { pack, platform, template } = requireContext(catalog, request);
+  const plan = planFor(catalog, request);
+  const gate = gateFor(request);
+  assertReady(gate);
+  const provider = options.llmProvider;
+  if (!provider) {
+    throw new PlanRequestError(
+      '未配置文本模型，无法生成提示词。请先在设置里配置模型后重试。',
+      'AI_UNAVAILABLE',
+    );
+  }
+
+  const allKeys = [...plan.main.order, ...plan.detail.order].map((unit) => unit.key);
+  const targetKeys = (request.unitKeys?.length ? request.unitKeys : allKeys)
+    .filter((key) => allKeys.includes(key));
+  if (!targetKeys.length) {
+    throw new PlanRequestError('没有需要生成提示词的图位', 'INVALID_PROMPT_REQUEST');
+  }
+  onEvent({ type: 'init', plan, gate, issues: validatePlan(plan) });
+
+  const accumulated = new Map<string, PromptContent>();
+  const emitPartial = async (): Promise<void> => {
+    const contents = targetKeys
+      .map((key) => accumulated.get(key))
+      .filter((content): content is PromptContent => Boolean(content));
+    if (!contents.length) return;
+    const compiled = await compile(
+      {
+        plan,
+        pack,
+        platform,
+        request: request.brief,
+        selling: sellingTexts(request),
+        strategy: request.strategy,
+        contents,
+        unitKeys: contents.map((content) => content.unitKey),
+        textMode: request.textMode,
+      },
+      { llmProvider: null },
+    );
+    onEvent({ type: 'partial', compiled, contents });
+  };
+
+  try {
+    const pending = [...targetKeys];
+    const workers = Array.from({ length: Math.min(3, pending.length) }, async () => {
+      for (;;) {
+        const unitKey = pending.shift();
+        if (!unitKey) break;
+        const contents = await withRateLimitRetry(
+          () =>
+            generatePromptContents(provider, {
+              brief: request.brief,
+              selling: request.selectedSellingPoints,
+              pack,
+              platform,
+              template,
+              plan,
+              strategy: request.strategy,
+              unitKeys: [unitKey],
+              ...(request.existingContents ? { existingContents: request.existingContents } : {}),
+            }),
+          '生成提示词',
+          { attempts: 2, delays: [3_000] },
+        );
+        for (const content of contents) accumulated.set(content.unitKey, content);
+        await emitPartial();
+      }
+    });
+    await Promise.all(workers);
+  } catch (error) {
+    if (error instanceof LlmStrategyError) {
+      throw new PlanRequestError('提示词生成失败', 'PROMPT_FAILED', error.issues);
+    }
+    throw new PlanRequestError(
+      `提示词生成失败：${error instanceof Error ? error.message : '未知错误'}`,
+      'PROMPT_FAILED',
+    );
+  }
+
+  const contents = targetKeys
+    .map((key) => accumulated.get(key))
+    .filter((content): content is PromptContent => Boolean(content));
+  let compiled: CompileResult;
+  try {
+    compiled = await compile(
+      {
+        plan,
+        pack,
+        platform,
+        request: request.brief,
+        selling: sellingTexts(request),
+        strategy: request.strategy,
+        contents,
+        unitKeys: contents.map((content) => content.unitKey),
+        textMode: request.textMode,
+      },
+      { llmProvider: provider },
+    );
+  } catch (error) {
+    throw new PlanRequestError(
+      `提示词编译失败：${error instanceof Error ? error.message : '未知错误'}`,
+      'COMPILE_FAILED',
+    );
+  }
   return { plan, gate, issues: validatePlan(plan), strategy: request.strategy, contents, compiled };
 }
 

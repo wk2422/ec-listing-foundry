@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildJobBill } from '../src/lib/billing/bill.js';
-import { getImagePrice, getTextPrice, imageProviderMultiplier, normalizeUsdCnyRate } from '../src/lib/billing/pricing.js';
+import { buildBillingResponse, buildJobBill } from '../src/lib/billing/bill.js';
+import {
+  ARK_AFP_CNY,
+  getImageAfpPrice,
+  getImagePrice,
+  getTextAfpPrice,
+  getTextPrice,
+  imageProviderMultiplier,
+  normalizeUsdCnyRate,
+  tierForPixels,
+} from '../src/lib/billing/pricing.js';
 import type { JobRecord } from '../src/lib/job/store.js';
 
 const baseRecord: JobRecord = {
@@ -31,7 +40,7 @@ test('文本与图片定价表按模型匹配', () => {
   assert.equal(getImagePrice('gemini-3-pro-image-preview')?.usdPerCall, 0.18);
   assert.equal(imageProviderMultiplier('task'), 1);
   assert.equal(imageProviderMultiplier('proxy'), 2);
-  assert.equal(imageProviderMultiplier('mock'), 0);
+  assert.equal(imageProviderMultiplier('openai'), 2);
 });
 
 test('任务账单汇总文本与按次图片费用', () => {
@@ -106,4 +115,135 @@ test('未收录图片模型显示未知模型且不计费', () => {
   assert.equal(bill.images.entries[0]?.model, '未知模型');
   assert.equal(bill.images.entries[0]?.priced, false);
   assert.equal(bill.images.entries[0]?.costCny, 0);
+});
+
+test('火山方舟标准 API 文本按官方人民币 token 单价计费', () => {
+  assert.equal(getTextPrice('doubao-seed-2.1-pro')?.inputPerM, 6);
+  assert.equal(getTextPrice('doubao-seed-2.1-pro')?.currency, 'CNY');
+  const bill = buildJobBill(baseRecord, [
+    {
+      provider: 'ark',
+      model: 'doubao-seed-2.1-pro',
+      promptTokens: 1_000_000,
+      completionTokens: 1_000_000,
+      totalTokens: 2_000_000,
+      at: 1,
+    },
+  ]);
+  assert.equal(bill.text.totalCny, 36);
+});
+
+test('Seedream 标准价按输出像素分档，人民币价不乘渠道倍数', () => {
+  const record: JobRecord = {
+    ...baseRecord,
+    provider: 'ark',
+    model: 'doubao-seedream-5-5-261028',
+    items: [
+      {
+        ...baseRecord.items[0]!,
+        meta: {
+          provider: 'ark',
+          model: 'doubao-seedream-5-5-261028',
+          size: '1024x1024',
+          pixels: 1024 * 1024,
+        },
+      },
+    ],
+  };
+  const bill = buildJobBill(record, []);
+  const entry = bill.images.entries[0]!;
+  assert.equal(entry.multiplier, 1);
+  assert.equal(entry.costCny, 0.13);
+  assert.equal(bill.images.totalCny, 0.13);
+});
+
+test('Agent Plan 图片按 AFP 系数折算：首张输入免费 + 像素档位', () => {
+  const record: JobRecord = {
+    ...baseRecord,
+    provider: 'ark',
+    model: 'doubao-seedream-5-0-pro',
+    items: [
+      {
+        ...baseRecord.items[0]!,
+        meta: {
+          provider: 'ark',
+          model: 'doubao-seedream-5-0-pro',
+          size: '2048x2048',
+          pixels: 2048 * 2048,
+          referenceCount: 2,
+          billingPlan: 'agent',
+        },
+      },
+    ],
+  };
+  const bill = buildJobBill(record, []);
+  const entry = bill.images.entries[0]!;
+  // 输入 2 张：首张免费 → 10 AFP；输出 4.19M 像素 > 2.61M → 300 AFP
+  assert.equal(entry.afp, 310);
+  assert.equal(entry.plan, 'agent');
+  assert.equal(entry.mode, 'afp');
+  assert.equal(entry.costCny, Number((310 * ARK_AFP_CNY).toFixed(8)));
+});
+
+test('Agent Plan 文本按 AFP 系数计算并折算成人民币', () => {
+  const bill = buildJobBill(baseRecord, [
+    {
+      provider: 'ark',
+      model: 'doubao-seed-2.1-pro',
+      plan: 'agent',
+      promptTokens: 1_000_000,
+      completionTokens: 1_000_000,
+      totalTokens: 2_000_000,
+      at: 1,
+    },
+  ]);
+  const entry = bill.text.entries[0]!;
+  assert.equal(entry.afp, 500);
+  assert.equal(entry.costCny, 1);
+  assert.equal(entry.estimated, undefined);
+});
+
+test('Coding Plan 金额标为参考，并计入 summary.estimatedCny', () => {
+  const response = buildBillingResponse([baseRecord], [[
+    {
+      provider: 'ark',
+      model: 'ark-code-latest',
+      plan: 'coding',
+      promptTokens: 1_000_000,
+      completionTokens: 0,
+      totalTokens: 1_000_000,
+      at: 1,
+    },
+  ]]);
+  const entry = response.jobs[0]!.text.entries[0]!;
+  // Auto 模式系数 0.5：(1M × 0.5) / 10000 = 50 AFP
+  assert.equal(entry.afp, 50);
+  assert.equal(entry.estimated, true);
+  assert.equal(entry.costCny, 0.1);
+  assert.equal(response.summary.estimatedCny, 0.1);
+});
+
+test('缺少输出尺寸时按像素分档的图片记录标为未计价', () => {
+  const record: JobRecord = {
+    ...baseRecord,
+    provider: 'ark',
+    model: 'doubao-seedream-5-5-261028',
+    items: [
+      {
+        ...baseRecord.items[0]!,
+        meta: { provider: 'ark', model: 'doubao-seedream-5-5-261028' },
+      },
+    ],
+  };
+  const bill = buildJobBill(record, []);
+  assert.equal(bill.images.entries[0]?.priced, false);
+  assert.equal(bill.images.entries[0]?.missingPixels, 1);
+  assert.equal(bill.images.totalCny, 0);
+});
+
+test('未收录的方舟模型在套餐下按未知模型处理', () => {
+  assert.equal(getTextAfpPrice('unknown-ark-text'), null);
+  assert.equal(getImageAfpPrice('unknown-ark-image'), null);
+  assert.equal(tierForPixels([{ maxPixels: 100, afp: 1 }], 0), null);
+  assert.equal(getImagePrice('doubao-seedream-5-5-261028')?.mode, 'unit');
 });

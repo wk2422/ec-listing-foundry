@@ -73,7 +73,7 @@ MODULE_ROLES = {
     "care",
     "accessories",
 }
-DEEP_PACKS = {"industrial", "food", "home", "apparel"}
+DEEP_PACKS = {"industrial", "food", "cuisine", "home", "apparel"}
 LEGACY_PACK_KEYS = {"factSchema", "visualNorms", "mainSlotLibrary", "detailModuleLibrary"}
 LEGACY_SUB_KEYS = {"factSchema", "visualNorms"}
 LEGACY_TEMPLATE_KEYS = {"stages", "visualSystem", "detailRecipe"}
@@ -291,8 +291,8 @@ def main() -> int:
     tpl_paths = sorted(TEMPLATE_DIR.glob("*.json"))
     platform_paths = sorted(PLATFORM_DIR.glob("*.json"))
 
-    if len(pack_paths) != 10:
-        err(f"expected 10 category packs, found {len(pack_paths)}")
+    if len(pack_paths) != 11:
+        err(f"expected 11 category packs, found {len(pack_paths)}")
     if len(platform_paths) < 6:
         warn(f"only {len(platform_paths)} platform rules found")
 

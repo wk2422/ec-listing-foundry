@@ -1,0 +1,67 @@
+# 套图工坊 · ec-listing-foundry
+
+> 对外展示名与远端仓库 `wk2422/ec-listing-foundry` 保持一致；内部 `%LOCALAPPDATA%\ListingFoundry` 数据目录沿用旧名，避免升级后找不到已有数据。
+
+本地电商套图工作台：商品识图 → 卖点 → 视觉策略 → 提示词 → 生图 → 导出。`electron` 分支为单机版，内置本地 HTTP 服务与 SQLite，不依赖 Node.js、Python、Docker 或 PostgreSQL。
+
+## 运行形态
+
+- **CLI / 开发**：`pnpm dev`（`tsx server/index.ts`），默认监听 `127.0.0.1:4173`。
+- **桌面版**：Electron 主进程启动同一套 `server/app.ts`，监听 `127.0.0.1:47831`（冲突时 47831–47840 顺延），浏览器窗口加载同源页面。
+- 前端继续走同源 HTTP + SSE，不引入 preload；`/api/*` 与 `/uploads/*` 由一次性 token 保护。
+
+## 快速开始
+
+```bash
+pnpm install
+pnpm dev                 # CLI 开发模式，读取 .env
+pnpm dev:desktop         # 构建桌面 bundle 后启动 Electron 开发版
+pnpm build:desktop       # 仅生成 dist/main.cjs 与只读资源
+pnpm dist:win            # Windows NSIS x64（未签名）
+pnpm dist:linux          # Linux deb + tar.gz x64
+```
+
+开发环境需要 Node.js ≥ 22.13（`node:sqlite`）；桌面运行版由 Electron 45 自带 Node 24，无需用户安装运行时。
+
+## 数据与配置
+
+| 项 | 桌面版位置 | 说明 |
+| --- | --- | --- |
+| 应用根目录 | Windows `%LOCALAPPDATA%\ListingFoundry`；Linux `$XDG_DATA_HOME/ListingFoundry` | 固定引导目录，含 profile / state / data-location.json |
+| 数据目录 | `<应用根目录>/data` | DB、上传图、任务、账单、耗时统计、配置、日志、备份；可在「系统设置 → 数据目录」迁移到其它本地盘 |
+| 只读资源 | 安装包 `resources/data` | 品类包、模板、平台规则、schemas、manifest、db migrations |
+| 数据库 | `<数据目录>/db/listingfoundry.db` | SQLite WAL，运行时使用 `node:sqlite`，Prisma 仅用于开发期建模 |
+
+桌面版不读取 `ECOM_DATA_DIR` / `ECOM_ASSETS_DIR`；这两个变量只用于 CLI/dev 与测试。数据目录的“更改位置 / 恢复默认位置”只在 Electron 桌面版提供（需要原生目录选择与迁移回调），CLI 开发预览会返回 501 并提示运行 `pnpm dev:desktop`。密钥优先 `safeStorage`（Windows DPAPI / Linux keyring），不可用时回退 `config/.secret`（0600）。
+
+## 模型与网络代理
+
+- 生图配置只读 `IMAGE_*`，文本/识图配置只读 `LLM_*`；业务代码不直接读取厂商私有变量。
+- 桌面版在「系统设置 → 模型与密钥」保存配置；优先写数据库，失败才落本地加密文件。火山引擎支持三种接入方式：标准 API（按量付费，`/api/v3`）、Coding Plan（专属 Key + `/api/coding/v3`，仅文本/代码场景）、Agent Plan（专属 Key + `/api/plan/v3`，含生图）；套餐 Key 不可混用。
+- 「系统设置 → 网络代理」默认关闭；打开开关后才填写 HTTP(S) 代理信息，关闭时不配置代理并清除 `ECOM_LLM_PROXY` / `ECOM_IMAGE_PROXY`。代理作用于文本、生图与汇率请求；不支持 SOCKS5/PAC，代理失败明确报错，不静默直连。
+- AI 失败会停止并提示重试；规则草稿会标注「AI 未参与」，不伪装成 AI 生成。
+
+## 备份与恢复
+
+- 入口：「系统设置 → 备份与恢复」或应用菜单「文件 → 导出备份 / 从备份恢复」；路径由原生对话框选择。
+- 备份目录只含 `db/`（清空 `app_configs`）、`jobs/`、`billing/` 与 `backup-meta.json`；不含上传图、配置、日志、profile。
+- 恢复前校验 manifest / sha256 / integrity / schema 版本，先快照当前库到 `backups/pre-restore-*.db`，旧 jobs/billing/config 改名保留；成功后重启并提示重新配置模型/代理、按需重新上传图片。
+- 数据目录迁移先写 `relocation.json`，重启后复制校验，指针最后原子写；失败不改指针、旧目录保留。
+
+## 检查命令
+
+```bash
+node --check web/app.js
+pnpm typecheck
+pnpm test
+python3 scripts/validate_data.py
+pnpm build:desktop
+```
+
+`pnpm build:desktop` 会校验 bundle 含 `node:sqlite`、不含 `better-sqlite3` / `@prisma/client`，并拒绝把上传图、任务、账单、配置、日志打进安装包。
+
+## 分发说明
+
+Windows 使用 per-user NSIS 安装包，卸载不删除用户数据；Linux 提供 `deb`（安装需 root）与 `tar.gz`（解压即用）。本期**不做代码签名**：产物为未签名包并附 `SHA256SUMS`，Windows 首次运行可能出现 SmartScreen 提示，请按发布页说明校验哈希后运行。
+
+详细方案与约束见 [`docs/electron-单机化改造方案.md`](docs/electron-单机化改造方案.md)、[`docs/开发规范.md`](docs/开发规范.md) 与 [`AGENTS.md`](AGENTS.md)。

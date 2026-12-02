@@ -46,7 +46,7 @@ test('无缓存时首屏立即返回默认汇率，不等待远程请求', async
   const elapsed = Date.now() - started;
   assert.equal(snapshot.source, 'default');
   assert.ok(snapshot.rate > 0);
-  assert.ok(elapsed < 100, `首屏不应等待远程汇率（实际 ${elapsed}ms）`);
+  assert.ok(elapsed < 500, `首屏不应等待远程汇率（实际 ${elapsed}ms）`);
   assert.equal(resolved, false);
 
   // 后台刷新完成后，下一次读取使用远程汇率

@@ -1,8 +1,8 @@
 appId: com.listingfoundry.desktop
-productName: ListingFoundry
-executableName: ListingFoundry
+productName: ec-listing-foundry
+executableName: ec-listing-foundry
 artifactName: ${productName}-${version}-${os}-${arch}.${ext}
-copyright: Copyright © 2026 ListingFoundry
+copyright: Copyright © 2026 ec-listing-foundry
 
 directories:
   output: release

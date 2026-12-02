@@ -9,6 +9,7 @@ import { resolvePlan, validatePlan } from '../src/lib/plan/resolve.js';
 const EXPECTED_PACKS = [
   'apparel',
   'beauty',
+  'cuisine',
   'digital',
   'food',
   'home',
@@ -19,7 +20,7 @@ const EXPECTED_PACKS = [
   'sports',
 ];
 
-test('loadCatalog：10 包 / 1 模板 / 6 平台，manifest 与 sha256 一致', async () => {
+test('loadCatalog：11 包 / 1 模板 / 6 平台，manifest 与 sha256 一致', async () => {
   const catalog = await loadCatalog();
   assert.deepEqual([...catalog.categoryPacks.keys()].sort(), EXPECTED_PACKS);
   assert.deepEqual([...catalog.templates.keys()], ['tpl_universal_v1']);
@@ -47,7 +48,7 @@ test('数据层不再包含事实、固定候选库和品类视觉规范', async
   assert.equal('detailRecipe' in template, false);
 });
 
-test('resolvePlan：10 包 × 6 平台全部满足主图/详情约束', async () => {
+test('resolvePlan：11 包 × 6 平台全部满足主图/详情约束', async () => {
   const catalog = await loadCatalog();
   const template = requireTemplate(catalog, 'tpl_universal_v1').template;
 
@@ -71,7 +72,7 @@ test('resolvePlan：10 包 × 6 平台全部满足主图/详情约束', async ()
       combinations += 1;
     }
   }
-  assert.equal(combinations, 60);
+  assert.equal(combinations, 66);
 });
 
 test('subOverrides：家清与生鲜子类会替换卖点维度，不再替换事实字段', async () => {
@@ -96,7 +97,7 @@ test('buildSeedPayload：稳定 id、记录数正确、可 JSON 序列化', asyn
   const now = new Date('2026-11-29T00:00:00.000Z');
   const payload = buildSeedPayload(catalog, now);
 
-  assert.equal(payload.categories.length, 10);
+  assert.equal(payload.categories.length, 11);
   assert.equal(payload.templates.length, 1);
   assert.equal(payload.platformRules.length, 6);
   assert.equal(payload.templates[0]?.id, 'tpl_universal_v1');

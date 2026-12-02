@@ -31,6 +31,8 @@ export interface LlmProvider {
   readonly id: LlmProviderId;
   /** 实际使用的文本模型名，用于存档与问题追溯；假模型可以不填。 */
   readonly model?: string;
+  /** 计费口径：standard（按量后付费）/ coding / agent（订阅套餐）。由适配层按配置声明。 */
+  readonly billingPlan?: 'standard' | 'coding' | 'agent';
   chat(request: ChatRequest): Promise<ChatResult>;
 }
 
@@ -53,6 +55,8 @@ export interface LlmEnv {
   LLM_ARK_BASE_URL?: string;
   LLM_ARK_API_KEY?: string;
   LLM_ARK_CHAT_MODEL?: string;
+  /** 方舟接入方式：standard / coding / agent，仅用于计费口径。 */
+  LLM_ARK_PLAN?: string;
   LLM_SENSENOVA_BASE_URL?: string;
   LLM_SENSENOVA_API_KEY?: string;
   LLM_SENSENOVA_CHAT_MODEL?: string;

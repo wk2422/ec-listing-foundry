@@ -2,25 +2,22 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import { test } from 'node:test';
 
-import { seedreamSize } from '../src/lib/ai/ark.js';
+import { doubleImageSize, hdSeedreamSize, seedreamSize } from '../src/lib/ai/ark.js';
 import { createOpenAICompatibleImageProvider, type FetchLike } from '../src/lib/ai/http.js';
 import { createTaskImageClient } from '../src/lib/ai/task.js';
-import { createMockImageProvider } from '../src/lib/ai/mock.js';
 import { gptImageSize } from '../src/lib/ai/openai.js';
-import { createProviderById, resolveImageProvider } from '../src/lib/ai/router.js';
+import { resolveImageProvider } from '../src/lib/ai/router.js';
 import type { ImageEnv } from '../src/lib/ai/types.js';
 import { sensenovaSize } from '../src/lib/ai/sensenova.js';
 import { establishTunnel, parseProxyUrl } from '../src/lib/ai/tunnel.js';
 
-test('生产环境不提供 Mock 兜底，且显式 Mock 会被拒绝', () => {
-  assert.equal(resolveImageProvider({ ECOM_ENV: 'development' }).id, 'mock');
+test('未配置任何生图密钥时明确失败，不提供模拟兜底', () => {
+  assert.throws(() => resolveImageProvider({ ECOM_ENV: 'development' }), /未配置/);
   assert.throws(() => resolveImageProvider({ ECOM_ENV: 'production' }), /未配置/);
-  assert.throws(() => createProviderById('mock', { ECOM_ENV: 'production' }), /Mock/);
-  assert.equal(createProviderById('mock', { ECOM_ENV: 'development' }).id, 'mock');
 });
 
 test('生图只读 IMAGE_* 配置，不被文本 LLM_* 干扰', () => {
-  assert.equal(resolveImageProvider({ LLM_OPENAI_API_KEY: 'k' } as ImageEnv).id, 'mock');
+  assert.throws(() => resolveImageProvider({ LLM_OPENAI_API_KEY: 'k' } as ImageEnv), /未配置/);
   assert.equal(resolveImageProvider({ IMAGE_TASK_BASE_URL: 'https://x', IMAGE_TASK_API_KEY: 'k' }).id, 'task');
 });
 
@@ -37,7 +34,20 @@ test('尺寸映射符合各供应商约束', () => {
   assert.equal(gptImageSize('1:1'), '1024x1024');
   assert.equal(gptImageSize('3:4'), '1024x1536');
   assert.equal(seedreamSize('1:1'), '1024x1024');
-  assert.equal(seedreamSize('9:16'), '720x1280');
+  assert.equal(seedreamSize('3:4'), '864x1152');
+  assert.equal(seedreamSize('2:3'), '832x1248');
+  assert.equal(seedreamSize('9:16'), '800x1424');
+  for (const size of ['1024x1024', '864x1152', '832x1248', '800x1424']) {
+    const [width, height] = size.split('x').map(Number);
+    assert.ok(width! * height! >= 921600, `${size} 面积必须 >= 921600`);
+  }
+  assert.equal(hdSeedreamSize('3:4'), '1728x2304');
+  assert.equal(hdSeedreamSize('2:3'), '1664x2496');
+  assert.equal(hdSeedreamSize('9:16'), '1600x2848');
+  assert.equal(hdSeedreamSize('1:1'), '2048x2048');
+  // 高清 = 自动档位 ×2，且最长边封顶 4K。
+  assert.equal(doubleImageSize('3000x2000'), '4096x2731');
+  assert.equal(doubleImageSize('bad'), undefined);
   assert.equal(sensenovaSize('1:1'), '1024x1024');
   assert.equal(sensenovaSize('3:4'), '768x1024');
   assert.equal(sensenovaSize('2:3'), '1024x1536');
@@ -84,6 +94,34 @@ test('OpenAI 兼容客户端按协议构造请求并解析 b64 结果', async ()
   assert.deepEqual(body.image, ['data:image/png;base64,AAAA']);
   assert.equal(result.mime, 'image/png');
   assert.equal(result.image.toString(), 'fake-png');
+});
+
+test('高清开关开启时使用提供方的高清尺寸，关闭时回退常规尺寸', async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const fakeFetch = async (_url: string, init: Record<string, unknown>) => {
+    bodies.push(JSON.parse(init.body as string) as Record<string, unknown>);
+    return {
+      ok: true,
+      status: 200,
+      text: async () => '',
+      json: async () => ({ data: [{ b64_json: Buffer.from('fake-png').toString('base64') }] }),
+      arrayBuffer: async () => new ArrayBuffer(0),
+      headers: { get: () => 'image/png' },
+    };
+  };
+  const provider = createOpenAICompatibleImageProvider('ark', {
+    baseUrl: 'https://ark.example/api/v3',
+    apiKey: 'secret',
+    model: 'seedream',
+    sizeFor: seedreamSize,
+    hdSizeFor: hdSeedreamSize,
+    fetchImpl: fakeFetch as unknown as typeof fetch,
+  });
+
+  await provider.generate({ prompt: '高清详情', ratio: '3:4', hdImages: true });
+  await provider.generate({ prompt: '常规详情', ratio: '3:4' });
+  assert.equal(bodies[0]?.size, '1728x2304');
+  assert.equal(bodies[1]?.size, '864x1152');
 });
 
 test('第三方中转站按创建任务→轮询状态→下载结果流程生图', async () => {
@@ -138,21 +176,6 @@ test('第三方中转站按创建任务→轮询状态→下载结果流程生�
   assert.equal(result.meta.provider, 'task');
   assert.equal(result.meta.mode, 'image-to-image');
   assert.equal(result.meta.referenceCount, 1);
-});
-
-test('Mock provider 生成 SVG 占位图', async () => {
-  const provider = createMockImageProvider();
-  const result = await provider.generate({
-    prompt: '[主图-1] 白底图。',
-    ratio: '1:1',
-    unit: { role: 'packshot', name: '白底图' },
-    productName: '测试商品',
-    referenceImages: ['data:image/svg+xml;base64,PHN2Zy8+'],
-  });
-  assert.equal(result.mime, 'image/svg+xml');
-  assert.ok(result.image.toString().startsWith('<svg'));
-  assert.ok(result.image.toString().includes('测试商品'));
-  assert.ok(result.image.toString().includes('<image'));
 });
 
 test('parseProxyUrl 解析带鉴权与简写形式的代理地址', () => {

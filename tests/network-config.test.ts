@@ -114,6 +114,36 @@ test('数据库可用时写入 app_configs，读取不回显密码', async () =>
   assert.equal((publicConfig as unknown as Record<string, unknown>).password, undefined);
 });
 
+test('默认关闭代理；开关关闭后不注入环境变量，重新开启可恢复资料', async () => {
+  process.env.ECOM_CONFIG_SECRET = 'test-secret';
+  const dir = tempDir();
+  configureRuntime({ dataRoot: dir });
+
+  const defaults = await getPublicNetworkConfig(env());
+  assert.equal(defaults.enabled, false);
+  assert.equal(defaults.mode, 'direct');
+
+  const runtime = env();
+  const saved = await saveNetworkConfig(
+    { enabled: true, host: 'proxy.local', port: 8080, username: 'u', password: 'p' },
+    runtime,
+  );
+  assert.equal(saved.enabled, true);
+  assert.equal(runtime.ECOM_LLM_PROXY, 'http://u:p@proxy.local:8080');
+
+  const disabledEnv = { ...runtime };
+  const disabled = await saveNetworkConfig({ enabled: false }, disabledEnv);
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.host, '');
+  assert.equal(disabled.hasPassword, false);
+  assert.equal(disabledEnv.ECOM_LLM_PROXY, undefined);
+  assert.equal(disabledEnv.ECOM_IMAGE_PROXY, undefined);
+
+  const reopened = await getPublicNetworkConfig(env());
+  assert.equal(reopened.enabled, false);
+  assert.match(readFileSync(path.join(dir, 'config', 'network.enc'), 'utf8'), /^v1:/);
+});
+
 test('兼容旧环境变量：读取来源标记 env，不覆盖用户旧配置', async () => {
   const dir = tempDir();
   configureRuntime({ dataRoot: dir });
@@ -122,6 +152,7 @@ test('兼容旧环境变量：读取来源标记 env，不覆盖用户旧配置'
 
   const current = await getPublicNetworkConfig(runtime);
   assert.equal(current.source, 'env');
+  assert.equal(current.enabled, true);
   assert.equal(current.mode, 'manual');
   assert.equal(current.host, 'proxy.example');
   assert.equal(current.port, 8080);

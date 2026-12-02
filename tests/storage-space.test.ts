@@ -13,6 +13,7 @@ test('生成空间估算：至少 512MB，图位越多要求越高', () => {
   assert.equal(estimateGenerationBytes(1), MIN_FREE_BYTES);
   assert.ok(estimateGenerationBytes(200) > MIN_FREE_BYTES);
   assert.ok(estimateGenerationBytes(200) > estimateGenerationBytes(100));
+  assert.equal(estimateGenerationBytes(200, true), estimateGenerationBytes(400, false));
 });
 
 test('checkFreeSpace：空间足够放行，不足给出明确提示', async () => {

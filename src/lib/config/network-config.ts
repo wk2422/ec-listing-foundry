@@ -30,20 +30,27 @@ const PortSchema = z.preprocess(
 
 export const SaveNetworkConfigSchema = z
   .object({
-    mode: z.enum(['direct', 'manual']),
+    /** 开关；不传时按旧 mode 兼容：manual = 开启，direct = 关闭。 */
+    enabled: z.boolean().optional(),
+    mode: z.enum(['direct', 'manual']).optional().default('direct'),
     host: z.string().trim().max(255).optional().default(''),
     port: PortSchema,
     username: z.string().trim().max(200).optional().default(''),
     password: z.string().max(500).optional().default(''),
   })
   .superRefine((value, ctx) => {
-    if (value.mode !== 'manual') return;
+    if (!isManuallyEnabled(value)) return;
     if (!value.host) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['host'], message: '手动代理需要填写主机名' });
     if (!value.port) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['port'], message: '手动代理需要填写端口' });
   });
 
+function isManuallyEnabled(input: { enabled?: boolean; mode?: 'direct' | 'manual' }): boolean {
+  return input.enabled === true || (input.enabled === undefined && input.mode === 'manual');
+}
+
 export interface SaveNetworkConfigInput {
-  mode: 'direct' | 'manual';
+  enabled?: boolean;
+  mode?: 'direct' | 'manual';
   host?: string;
   port?: number | string;
   username?: string;
@@ -51,6 +58,7 @@ export interface SaveNetworkConfigInput {
 }
 
 export interface StoredNetworkConfig {
+  enabled: boolean;
   mode: 'direct' | 'manual';
   host: string;
   port?: number;
@@ -62,6 +70,7 @@ export interface StoredNetworkConfig {
 export type NetworkConfigSource = 'database' | 'local' | 'env' | 'default';
 
 export interface PublicNetworkConfig {
+  enabled: boolean;
   mode: 'direct' | 'manual';
   host: string;
   port: number | null;
@@ -91,7 +100,7 @@ export const NETWORK_TEST_TARGETS = [
   { name: 'DeepSeek', host: 'api.deepseek.com', port: 443, url: 'https://api.deepseek.com/v1/models' },
 ] as const;
 
-const DIRECT: StoredNetworkConfig = { mode: 'direct', host: '', updatedAt: new Date(0).toISOString() };
+const DIRECT: StoredNetworkConfig = { enabled: false, mode: 'direct', host: '', updatedAt: new Date(0).toISOString() };
 
 function parseStored(raw: string | null): StoredNetworkConfig | null {
   if (!raw) return null;
@@ -99,6 +108,7 @@ function parseStored(raw: string | null): StoredNetworkConfig | null {
     const parsed = JSON.parse(raw) as Partial<StoredNetworkConfig>;
     if (parsed.mode !== 'direct' && parsed.mode !== 'manual') return null;
     return {
+      enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : parsed.mode === 'manual',
       mode: parsed.mode,
       host: typeof parsed.host === 'string' ? parsed.host : '',
       ...(typeof parsed.port === 'number' ? { port: parsed.port } : {}),
@@ -117,6 +127,7 @@ function parseProxyUrl(raw: string): StoredNetworkConfig | null {
     const port = url.port ? Number(url.port) : 80;
     if (!url.hostname || !Number.isFinite(port) || port <= 0) return null;
     return {
+      enabled: true,
       mode: 'manual',
       host: url.hostname,
       port,
@@ -168,7 +179,7 @@ export function applyNetworkEnv(
   env: NodeJS.ProcessEnv,
   config: StoredNetworkConfig,
 ): void {
-  if (config.mode === 'manual' && config.host) {
+  if (config.enabled && config.mode === 'manual' && config.host) {
     const url = proxyUrl(config);
     env.ECOM_LLM_PROXY = url;
     env.ECOM_IMAGE_PROXY = url;
@@ -180,12 +191,14 @@ export function applyNetworkEnv(
 
 function publicConfig(loaded: LoadedNetworkConfig): PublicNetworkConfig {
   const { config } = loaded;
+  const enabled = config.enabled && config.mode === 'manual';
   return {
-    mode: config.mode,
-    host: config.host,
-    port: config.port ?? null,
-    username: config.username ?? '',
-    hasPassword: Boolean(config.password),
+    enabled,
+    mode: enabled ? 'manual' : 'direct',
+    host: enabled ? config.host : '',
+    port: enabled ? config.port ?? null : null,
+    username: enabled ? config.username ?? '' : '',
+    hasPassword: enabled && Boolean(config.password),
     source: loaded.source,
     databaseAvailable: loaded.databaseAvailable,
     updatedAt: loaded.source === 'default' ? null : config.updatedAt,
@@ -207,12 +220,12 @@ export async function saveNetworkConfig(
 ): Promise<PublicNetworkConfig> {
   const parsed = SaveNetworkConfigSchema.parse(input);
   const previous = await loadNetworkConfig(env);
-  const manual = parsed.mode === 'manual';
-  const password = manual
-    ? parsed.password.trim() || previous.config.password || ''
-    : '';
+  const manual = isManuallyEnabled(parsed);
+  const password = parsed.password.trim() || previous.config.password || '';
+  // 关闭时保留代理资料便于下次开启，但不写入环境变量，也不在接口回显。
   const stored: StoredNetworkConfig = manual
     ? {
+        enabled: true,
         mode: 'manual',
         host: parsed.host,
         port: parsed.port ?? 80,
@@ -220,7 +233,15 @@ export async function saveNetworkConfig(
         ...(password ? { password } : {}),
         updatedAt: new Date().toISOString(),
       }
-    : { mode: 'direct', host: '', updatedAt: new Date().toISOString() };
+    : {
+        enabled: false,
+        mode: 'direct',
+        host: parsed.host || previous.config.host || '',
+        ...(parsed.port ?? previous.config.port ? { port: parsed.port ?? previous.config.port } : {}),
+        ...(parsed.username || previous.config.username ? { username: parsed.username || previous.config.username } : {}),
+        ...(password ? { password } : {}),
+        updatedAt: new Date().toISOString(),
+      };
 
   const encrypted = await encryptValue(JSON.stringify(stored));
   let storage: 'database' | 'local' = 'local';
@@ -316,7 +337,7 @@ export async function testNetwork(
   deps: { fetchImpl?: typeof fetch } = {},
 ): Promise<NetworkTestResult> {
   const parsed = SaveNetworkConfigSchema.parse(input);
-  if (parsed.mode === 'direct') {
+  if (!isManuallyEnabled(parsed)) {
     const fetchImpl = deps.fetchImpl ?? fetch;
     const results = await Promise.all(
       NETWORK_TEST_TARGETS.map((target) => probeDirect(target.url, fetchImpl)),
@@ -327,6 +348,7 @@ export async function testNetwork(
   const previous = await loadNetworkConfig(env);
   const password = parsed.password || previous.config.password || '';
   const config: StoredNetworkConfig = {
+    enabled: true,
     mode: 'manual',
     host: parsed.host,
     port: parsed.port ?? 80,

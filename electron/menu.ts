@@ -99,7 +99,7 @@ export function buildMenu(win: BrowserWindow, actions: MenuActions): Menu {
             void dialog.showMessageBox(win, {
               type: 'info',
               title: '关于套图工坊',
-              message: `套图工坊 ListingFoundry ${app.getVersion()}`,
+              message: `套图工坊 ec-listing-foundry ${app.getVersion()}`,
               detail: [
                 '单机版：内置本地服务与 SQLite，不依赖 PostgreSQL。',
                 app.isPackaged ? '发行构建（未签名）' : '开发构建',

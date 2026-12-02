@@ -5,7 +5,5 @@ export function newId(): string {
   return randomUUID();
 }
 
-/** ISO 时间字符串；SQLite 没有 updatedAt 默认值，写入时显式提供。 */
-export function nowIso(): string {
-  return new Date().toISOString();
-}
+/** 时间工具独立在 time.ts，这里保留 re-export 兼容既有 repository 导入。 */
+export { nowIso } from './time.js';

@@ -11,16 +11,42 @@ import { applyNetworkEnv, getEffectiveNetworkConfig } from './network-config.js'
 import { configFilePath, decryptValue, encryptValue, readEncryptedFile, writeEncryptedFile } from './secure-store.js';
 
 export type TextProviderSettingId = 'deepseek' | 'sensenova' | 'openai' | 'proxy' | 'ark' | 'none';
-export type ImageProviderSettingId = 'task' | 'proxy' | 'openai' | 'ark' | 'sensenova' | 'auto';
+export type ImageProviderSettingId = 'task' | 'proxy' | 'openai' | 'ark' | 'sensenova';
 
 const TEXT_PROVIDERS: TextProviderSettingId[] = ['deepseek', 'sensenova', 'openai', 'proxy', 'ark', 'none'];
-const IMAGE_PROVIDERS: ImageProviderSettingId[] = ['task', 'proxy', 'openai', 'ark', 'sensenova', 'auto'];
+const IMAGE_PROVIDERS: ImageProviderSettingId[] = ['task', 'proxy', 'openai', 'ark', 'sensenova'];
+
+/** 火山方舟的三种接入方式；仅作为配置预设，适配器仍只消费 OpenAI 兼容的 baseUrl/model/key。 */
+export type ArkPlan = 'standard' | 'coding' | 'agent';
+const ARK_BASE_URL: Record<ArkPlan, string> = {
+  standard: 'https://ark.cn-beijing.volces.com/api/v3',
+  coding: 'https://ark.cn-beijing.volces.com/api/coding/v3',
+  agent: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+};
+const ARK_TEXT_MODEL: Record<ArkPlan, string> = {
+  standard: 'doubao-pro-32k',
+  coding: 'ark-code-latest',
+  agent: 'ark-code-latest',
+};
+const ARK_IMAGE_MODEL: Record<ArkPlan, string> = {
+  standard: 'doubao-seedream-5-5-261028',
+  coding: '',
+  agent: 'doubao-seedream-5.0-pro',
+};
+
+function arkPlanFromBaseUrl(baseUrl: string | undefined): ArkPlan {
+  const value = String(baseUrl ?? '');
+  if (value.includes('/api/coding/v3')) return 'coding';
+  if (value.includes('/api/plan/v3')) return 'agent';
+  return 'standard';
+}
 
 const CONFIG_KEY = 'model-config';
 const CONFIG_FILE_NAME = 'models.enc';
 
 const TextModelInputSchema = z.object({
   provider: z.enum(['deepseek', 'sensenova', 'openai', 'proxy', 'ark', 'none']),
+  arkPlan: z.enum(['standard', 'coding', 'agent']).optional(),
   baseUrl: z.string().max(500).default(''),
   model: z.string().max(200).default(''),
   apiKey: z.string().max(3000).optional().default(''),
@@ -28,11 +54,12 @@ const TextModelInputSchema = z.object({
 });
 
 const ImageModelInputSchema = z.object({
-  provider: z.enum(['task', 'proxy', 'openai', 'ark', 'sensenova', 'auto']),
+  provider: z.enum(['task', 'proxy', 'openai', 'ark', 'sensenova']),
+  arkPlan: z.enum(['standard', 'coding', 'agent']).optional(),
   baseUrl: z.string().max(500).default(''),
   model: z.string().max(200).default(''),
   apiKey: z.string().max(3000).optional().default(''),
-  resolution: z.string().max(30).optional().default(''),
+  resolution: z.string().max(30).optional(),
 });
 
 export const SaveModelConfigSchema = z.object({
@@ -44,6 +71,7 @@ export type SaveModelConfigInput = z.infer<typeof SaveModelConfigSchema>;
 
 interface StoredTextConfig {
   provider: TextProviderSettingId;
+  arkPlan: ArkPlan;
   baseUrl: string;
   model: string;
   reasoningEffort: string;
@@ -52,15 +80,29 @@ interface StoredTextConfig {
 
 interface StoredImageConfig {
   provider: ImageProviderSettingId;
+  arkPlan: ArkPlan;
   baseUrl: string;
   model: string;
   resolution: string;
   apiKey?: string;
 }
 
+interface StoredProviderProfile {
+  provider: string;
+  arkPlan: ArkPlan;
+  baseUrl: string;
+  model: string;
+  apiKey?: string;
+  reasoningEffort?: string;
+  resolution?: string;
+}
+
 interface StoredModelConfig {
   text: StoredTextConfig;
   image: StoredImageConfig;
+  /** 按提供方保存的配置档案；切换回来时无需重新填 Key。 */
+  textProfiles?: Record<string, StoredProviderProfile>;
+  imageProfiles?: Record<string, StoredProviderProfile>;
   updatedAt: string;
 }
 
@@ -72,8 +114,20 @@ interface LoadedState {
   databaseAvailable: boolean;
 }
 
+export interface PublicProviderProfile {
+  provider: string;
+  arkPlan: ArkPlan;
+  baseUrl: string;
+  model: string;
+  hasKey: boolean;
+  keySource: 'saved' | 'env' | 'none';
+  reasoningEffort?: string;
+  resolution?: string;
+}
+
 export interface PublicModelGroup {
   provider: string;
+  arkPlan: ArkPlan;
   baseUrl: string;
   model: string;
   hasKey: boolean;
@@ -81,6 +135,8 @@ export interface PublicModelGroup {
   keySource: 'saved' | 'env' | 'none';
   /** 配置来源：数据库 > .env；数据库不可用时为 local，都没有时为 none。 */
   source: 'database' | 'local' | 'env' | 'none';
+  /** 所有已配置/可配置的提供方档案；不含密钥明文。 */
+  profiles: PublicProviderProfile[];
 }
 
 export interface PublicModelConfig {
@@ -114,7 +170,7 @@ function textProviderFromEnv(env: NodeJS.ProcessEnv): TextProviderSettingId {
 
 function imageProviderFromEnv(env: NodeJS.ProcessEnv): ImageProviderSettingId {
   const explicit = env.ECOM_IMAGE_PROVIDER;
-  if (explicit && explicit !== 'auto' && IMAGE_PROVIDERS.includes(explicit as ImageProviderSettingId)) {
+  if (explicit && IMAGE_PROVIDERS.includes(explicit as ImageProviderSettingId)) {
     return explicit as ImageProviderSettingId;
   }
   if (env.IMAGE_TASK_BASE_URL || env.TASK_BASE_URL) return 'task';
@@ -122,10 +178,15 @@ function imageProviderFromEnv(env: NodeJS.ProcessEnv): ImageProviderSettingId {
   if (env.IMAGE_OPENAI_API_KEY || env.OPENAI_API_KEY) return 'openai';
   if (env.IMAGE_ARK_API_KEY || env.ARK_API_KEY) return 'ark';
   if (env.IMAGE_SENSENOVA_API_KEY || env.SENSENOVA_API_KEY) return 'sensenova';
-  return 'auto';
+  // 没有可用环境变量时回退到显式默认提供方，不再返回“自动选择”。
+  return 'ark';
 }
 
-function textProviderDefaults(env: NodeJS.ProcessEnv, provider: TextProviderSettingId) {
+function textProviderDefaults(
+  env: NodeJS.ProcessEnv,
+  provider: TextProviderSettingId,
+  plan?: ArkPlan,
+) {
   switch (provider) {
     case 'deepseek':
       return {
@@ -151,18 +212,28 @@ function textProviderDefaults(env: NodeJS.ProcessEnv, provider: TextProviderSett
         apiKey: env.LLM_PROXY_API_KEY ?? env.PROXY_API_KEY ?? '',
         model: env.LLM_PROXY_CHAT_MODEL ?? env.PROXY_CHAT_MODEL ?? 'gpt-4o-mini',
       };
-    case 'ark':
+    case 'ark': {
+      const envBase = env.LLM_ARK_BASE_URL ?? env.ARK_BASE_URL;
+      const resolvedPlan = plan ?? arkPlanFromBaseUrl(envBase);
       return {
-        baseUrl: env.LLM_ARK_BASE_URL ?? env.ARK_BASE_URL ?? 'https://ark.cn-beijing.volces.com/api/v3',
+        baseUrl: plan ? ARK_BASE_URL[plan] : envBase ?? ARK_BASE_URL[resolvedPlan],
         apiKey: env.LLM_ARK_API_KEY ?? env.ARK_API_KEY ?? '',
-        model: env.LLM_ARK_CHAT_MODEL ?? env.ARK_CHAT_MODEL ?? 'doubao-pro-32k',
+        model: plan
+          ? ARK_TEXT_MODEL[plan]
+          : env.LLM_ARK_CHAT_MODEL ?? env.ARK_CHAT_MODEL ?? ARK_TEXT_MODEL[resolvedPlan],
+        arkPlan: resolvedPlan,
       };
+    }
     default:
       return { baseUrl: '', apiKey: '', model: '' };
   }
 }
 
-function imageProviderDefaults(env: NodeJS.ProcessEnv, provider: ImageProviderSettingId) {
+function imageProviderDefaults(
+  env: NodeJS.ProcessEnv,
+  provider: ImageProviderSettingId,
+  plan?: ArkPlan,
+) {
   switch (provider) {
     case 'task':
       return {
@@ -185,13 +256,19 @@ function imageProviderDefaults(env: NodeJS.ProcessEnv, provider: ImageProviderSe
         model: env.IMAGE_OPENAI_MODEL ?? env.OPENAI_MODEL ?? 'gpt-image-1',
         resolution: '',
       };
-    case 'ark':
+    case 'ark': {
+      const envBase = env.IMAGE_ARK_BASE_URL ?? env.ARK_BASE_URL;
+      const resolvedPlan = plan ?? arkPlanFromBaseUrl(envBase);
       return {
-        baseUrl: env.IMAGE_ARK_BASE_URL ?? env.ARK_BASE_URL ?? 'https://ark.cn-beijing.volces.com/api/v3',
+        baseUrl: plan ? ARK_BASE_URL[plan] : envBase ?? ARK_BASE_URL[resolvedPlan],
         apiKey: env.IMAGE_ARK_API_KEY ?? env.ARK_API_KEY ?? '',
-        model: env.IMAGE_ARK_MODEL ?? env.ARK_MODEL ?? 'doubao-seedream-3-0-t2i-250415',
-        resolution: '',
+        model: plan
+          ? ARK_IMAGE_MODEL[plan]
+          : env.IMAGE_ARK_MODEL ?? env.ARK_MODEL ?? ARK_IMAGE_MODEL[resolvedPlan],
+        resolution: env.IMAGE_ARK_SIZE ?? '',
+        arkPlan: resolvedPlan,
       };
+    }
     case 'sensenova':
       return {
         baseUrl: env.IMAGE_SENSENOVA_BASE_URL ?? env.SENSENOVA_BASE_URL ?? 'https://token.sensenova.cn/v1',
@@ -209,6 +286,7 @@ function defaultTextConfig(env: NodeJS.ProcessEnv): StoredTextConfig {
   const defaults = textProviderDefaults(env, provider);
   return {
     provider,
+    arkPlan: ('arkPlan' in defaults ? defaults.arkPlan : undefined) ?? arkPlanFromBaseUrl(defaults.baseUrl),
     baseUrl: defaults.baseUrl,
     model: defaults.model,
     // DeepSeek 官方没有 reasoning_effort，推理由模型本身决定。
@@ -221,6 +299,7 @@ function defaultImageConfig(env: NodeJS.ProcessEnv): StoredImageConfig {
   const defaults = imageProviderDefaults(env, provider);
   return {
     provider,
+    arkPlan: ('arkPlan' in defaults ? defaults.arkPlan : undefined) ?? arkPlanFromBaseUrl(defaults.baseUrl),
     baseUrl: defaults.baseUrl,
     model: defaults.model,
     resolution: defaults.resolution,
@@ -233,30 +312,71 @@ function maskKey(key: string): string {
 }
 
 function publicGroup(
-  value: { provider: string; baseUrl: string; model: string; apiKey?: string },
+  value: { provider: string; arkPlan?: ArkPlan; baseUrl: string; model: string; apiKey?: string },
   envKey: string,
   storedSource: 'database' | 'local' | null,
+  profiles: PublicProviderProfile[],
 ): PublicModelGroup {
   const key = value.apiKey || envKey;
   return {
     provider: value.provider,
+    arkPlan: value.arkPlan ?? arkPlanFromBaseUrl(value.baseUrl),
     baseUrl: value.baseUrl,
     model: value.model,
     hasKey: Boolean(key),
     keyHint: maskKey(key),
     keySource: value.apiKey ? 'saved' : envKey ? 'env' : 'none',
     source: storedSource ?? (key ? 'env' : 'none'),
+    profiles,
   };
+}
+
+function publicTextProfiles(state: LoadedState, env: NodeJS.ProcessEnv): PublicProviderProfile[] {
+  return TEXT_PROVIDERS.map((provider) => {
+    const stored = state.stored?.textProfiles?.[provider]
+      ?? (state.stored?.text.provider === provider ? state.stored.text : undefined);
+    const plan = stored?.arkPlan ?? arkPlanFromBaseUrl(stored?.baseUrl);
+    const defaults = textProviderDefaults(env, provider, plan);
+    const key = stored?.apiKey || defaults.apiKey;
+    return {
+      provider,
+      arkPlan: plan,
+      baseUrl: stored?.baseUrl || defaults.baseUrl,
+      model: stored?.model || defaults.model,
+      hasKey: provider === 'none' ? false : Boolean(key),
+      keySource: stored?.apiKey ? 'saved' : defaults.apiKey ? 'env' : 'none',
+      reasoningEffort: stored?.reasoningEffort ?? '',
+    };
+  });
+}
+
+function publicImageProfiles(state: LoadedState, env: NodeJS.ProcessEnv): PublicProviderProfile[] {
+  return IMAGE_PROVIDERS.map((provider) => {
+    const stored = state.stored?.imageProfiles?.[provider]
+      ?? (state.stored?.image.provider === provider ? state.stored.image : undefined);
+    const plan = stored?.arkPlan ?? arkPlanFromBaseUrl(stored?.baseUrl);
+    const defaults = imageProviderDefaults(env, provider, plan);
+    const key = stored?.apiKey || defaults.apiKey;
+    return {
+      provider,
+      arkPlan: plan,
+      baseUrl: stored?.baseUrl || defaults.baseUrl,
+      model: stored?.model || defaults.model,
+      hasKey: Boolean(key),
+      keySource: stored?.apiKey ? 'saved' : defaults.apiKey ? 'env' : 'none',
+      resolution: stored?.resolution ?? defaults.resolution,
+    };
+  });
 }
 
 function publicConfig(state: LoadedState, env: NodeJS.ProcessEnv): PublicModelConfig {
   const text = state.stored?.text ?? defaultTextConfig(env);
   const image = state.stored?.image ?? defaultImageConfig(env);
-  const textDefaults = textProviderDefaults(env, text.provider);
-  const imageDefaults = imageProviderDefaults(env, image.provider);
+  const textDefaults = textProviderDefaults(env, text.provider, text.arkPlan);
+  const imageDefaults = imageProviderDefaults(env, image.provider, image.arkPlan);
   const storedSource = state.stored ? (state.storage === 'database' ? 'database' : 'local') : null;
-  const textPublic = publicGroup(text, textDefaults.apiKey, storedSource);
-  const imagePublic = publicGroup(image, imageDefaults.apiKey, storedSource);
+  const textPublic = publicGroup(text, textDefaults.apiKey, storedSource, publicTextProfiles(state, env));
+  const imagePublic = publicGroup(image, imageDefaults.apiKey, storedSource, publicImageProfiles(state, env));
   const textReady = textPublic.hasKey || text.provider === 'none';
   const imageReady = imagePublic.hasKey;
   return {
@@ -274,11 +394,61 @@ function publicConfig(state: LoadedState, env: NodeJS.ProcessEnv): PublicModelCo
 let cachedState: LoadedState | null = null;
 let loadingState: Promise<LoadedState> | null = null;
 
+function textProfile(config: StoredTextConfig): StoredProviderProfile {
+  return {
+    provider: config.provider,
+    arkPlan: config.arkPlan,
+    baseUrl: config.baseUrl,
+    model: config.model,
+    reasoningEffort: config.reasoningEffort,
+    ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+  };
+}
+
+function imageProfile(config: StoredImageConfig): StoredProviderProfile {
+  return {
+    provider: config.provider,
+    arkPlan: config.arkPlan,
+    baseUrl: config.baseUrl,
+    model: config.model,
+    resolution: config.resolution,
+    ...(config.apiKey ? { apiKey: config.apiKey } : {}),
+  };
+}
+
+/** 兼容旧配置：生图曾允许 'auto'，同时把当前配置回填到提供方档案。 */
+function normalizeStoredConfig(stored: StoredModelConfig): StoredModelConfig {
+  const rawProvider = stored.image?.provider as string | undefined;
+  const plan = stored.image?.arkPlan ?? arkPlanFromBaseUrl(stored.image?.baseUrl);
+  const image: StoredImageConfig = rawProvider && IMAGE_PROVIDERS.includes(rawProvider as ImageProviderSettingId)
+    ? stored.image
+    : {
+        provider: 'ark',
+        arkPlan: plan,
+        baseUrl: stored.image?.baseUrl || ARK_BASE_URL[plan],
+        model: stored.image?.model || ARK_IMAGE_MODEL[plan] || '',
+        resolution: stored.image?.resolution ?? '',
+        ...(stored.image?.apiKey ? { apiKey: stored.image.apiKey } : {}),
+      };
+  const text: StoredTextConfig = stored.text
+    ? {
+        ...stored.text,
+        arkPlan: stored.text.arkPlan ?? arkPlanFromBaseUrl(stored.text.baseUrl),
+        reasoningEffort: stored.text.reasoningEffort ?? 'none',
+      }
+    : stored.text;
+  const textProfiles = { ...(stored.textProfiles ?? {}) };
+  if (text) textProfiles[text.provider] = textProfile(text);
+  const imageProfiles = { ...(stored.imageProfiles ?? {}) };
+  imageProfiles[image.provider] = imageProfile(image);
+  return { ...stored, text, image, textProfiles, imageProfiles };
+}
+
 async function readLocal(): Promise<StoredModelConfig | null> {
   const plain = await readEncryptedFile(configFilePath(CONFIG_FILE_NAME));
   if (!plain) return null;
   try {
-    return JSON.parse(plain) as StoredModelConfig;
+    return normalizeStoredConfig(JSON.parse(plain) as StoredModelConfig);
   } catch {
     return null;
   }
@@ -301,7 +471,7 @@ async function loadState(force = false): Promise<LoadedState> {
         if (row) {
           const plain = await decryptValue(row.valueEncrypted);
           if (plain) {
-            const stored = JSON.parse(plain) as StoredModelConfig;
+            const stored = normalizeStoredConfig(JSON.parse(plain) as StoredModelConfig);
             return { stored, storage: 'database' as const, databaseAvailable: true };
           }
         }
@@ -332,31 +502,62 @@ export async function saveModelConfig(
 ): Promise<PublicModelConfig> {
   const parsed = SaveModelConfigSchema.parse(input);
   const previous = await loadState(true);
-  const textDefaults = textProviderDefaults(env, parsed.text.provider);
-  const imageDefaults = imageProviderDefaults(env, parsed.image.provider);
-  const textKey =
-    trim(parsed.text.apiKey) ||
-    (previous.stored?.text.provider === parsed.text.provider ? previous.stored.text.apiKey : '') ||
-    '';
-  const imageKey =
-    trim(parsed.image.apiKey) ||
-    (previous.stored?.image.provider === parsed.image.provider ? previous.stored.image.apiKey : '') ||
-    '';
+  const previousText = previous.stored?.textProfiles?.[parsed.text.provider]
+    ?? (previous.stored?.text.provider === parsed.text.provider ? previous.stored.text : undefined);
+  const previousImage = previous.stored?.imageProfiles?.[parsed.image.provider]
+    ?? (previous.stored?.image.provider === parsed.image.provider ? previous.stored.image : undefined);
+  const textPlan = parsed.text.arkPlan
+    ?? previousText?.arkPlan
+    ?? arkPlanFromBaseUrl(trim(parsed.text.baseUrl) || previousText?.baseUrl);
+  const imagePlan = parsed.image.arkPlan
+    ?? previousImage?.arkPlan
+    ?? arkPlanFromBaseUrl(trim(parsed.image.baseUrl) || previousImage?.baseUrl);
+  const textDefaults = textProviderDefaults(env, parsed.text.provider, textPlan);
+  const imageDefaults = imageProviderDefaults(env, parsed.image.provider, imagePlan);
+  const textKey = trim(parsed.text.apiKey) || previousText?.apiKey || '';
+  const imageKey = trim(parsed.image.apiKey) || previousImage?.apiKey || '';
+  const textPlanChanged = Boolean(parsed.text.arkPlan && parsed.text.arkPlan !== previousText?.arkPlan);
+  const imagePlanChanged = Boolean(parsed.image.arkPlan && parsed.image.arkPlan !== previousImage?.arkPlan);
+  const textBaseUrl = trim(parsed.text.baseUrl)
+    || (textPlanChanged ? textDefaults.baseUrl : previousText?.baseUrl)
+    || textDefaults.baseUrl;
+  const imageBaseUrl = trim(parsed.image.baseUrl)
+    || (imagePlanChanged ? imageDefaults.baseUrl : previousImage?.baseUrl)
+    || imageDefaults.baseUrl;
+  const textModel = trim(parsed.text.model)
+    || (textPlanChanged ? textDefaults.model : previousText?.model)
+    || textDefaults.model;
+  const imageModel = trim(parsed.image.model)
+    || (imagePlanChanged ? imageDefaults.model : previousImage?.model)
+    || imageDefaults.model;
+  const textConfig: StoredTextConfig = {
+    provider: parsed.text.provider,
+    arkPlan: textPlan,
+    baseUrl: textBaseUrl,
+    model: textModel,
+    reasoningEffort: parsed.text.provider === 'deepseek' ? '' : parsed.text.reasoningEffort,
+    ...(textKey ? { apiKey: textKey } : {}),
+  };
+  const imageConfig: StoredImageConfig = {
+    provider: parsed.image.provider,
+    arkPlan: imagePlan,
+    baseUrl: imageBaseUrl,
+    model: imageModel,
+    // 显式传空字符串表示「自动（按每张图比例）」，必须覆盖旧档位；省略字段才沿用旧值。
+    resolution: parsed.image.resolution === undefined
+      ? previousImage?.resolution ?? imageDefaults.resolution
+      : trim(parsed.image.resolution),
+    ...(imageKey ? { apiKey: imageKey } : {}),
+  };
+  const textProfiles = { ...(previous.stored?.textProfiles ?? {}) };
+  textProfiles[textConfig.provider] = textProfile(textConfig);
+  const imageProfiles = { ...(previous.stored?.imageProfiles ?? {}) };
+  imageProfiles[imageConfig.provider] = imageProfile(imageConfig);
   const stored: StoredModelConfig = {
-    text: {
-      provider: parsed.text.provider,
-      baseUrl: trim(parsed.text.baseUrl) || textDefaults.baseUrl,
-      model: trim(parsed.text.model) || textDefaults.model,
-      reasoningEffort: parsed.text.provider === 'deepseek' ? '' : parsed.text.reasoningEffort,
-      ...(textKey ? { apiKey: textKey } : {}),
-    },
-    image: {
-      provider: parsed.image.provider,
-      baseUrl: trim(parsed.image.baseUrl) || imageDefaults.baseUrl,
-      model: trim(parsed.image.model) || imageDefaults.model,
-      resolution: trim(parsed.image.resolution) || imageDefaults.resolution,
-      ...(imageKey ? { apiKey: imageKey } : {}),
-    },
+    text: textConfig,
+    image: imageConfig,
+    textProfiles,
+    imageProfiles,
     updatedAt: new Date().toISOString(),
   };
 
@@ -380,7 +581,7 @@ export async function saveModelConfig(
 function setTextEnv(env: NodeJS.ProcessEnv, config: StoredTextConfig): void {
   env.ECOM_LLM_PROVIDER = config.provider;
   if (config.provider === 'none') return;
-  const defaults = textProviderDefaults(env, config.provider);
+  const defaults = textProviderDefaults(env, config.provider, config.arkPlan);
   const prefix = config.provider === 'deepseek'
     ? 'LLM_DEEPSEEK'
     : config.provider === 'sensenova'
@@ -393,6 +594,9 @@ function setTextEnv(env: NodeJS.ProcessEnv, config: StoredTextConfig): void {
   env[`${prefix}_BASE_URL`] = config.baseUrl || defaults.baseUrl;
   if (config.apiKey) env[`${prefix}_API_KEY`] = config.apiKey;
   env[`${prefix}_CHAT_MODEL`] = config.model || defaults.model;
+  // 账单需要用接入方式区分标准价 / Agent Plan AFP / Coding Plan 套餐。
+  if (config.provider === 'ark') env.LLM_ARK_PLAN = config.arkPlan;
+  else delete env.LLM_ARK_PLAN;
   // DeepSeek 官方没有该参数；其它提供方留空表示跟随模型默认，不发送 reasoning_effort。
   if (config.provider === 'deepseek' || !config.reasoningEffort) delete env.LLM_REASONING_EFFORT;
   else env.LLM_REASONING_EFFORT = config.reasoningEffort;
@@ -400,8 +604,7 @@ function setTextEnv(env: NodeJS.ProcessEnv, config: StoredTextConfig): void {
 
 function setImageEnv(env: NodeJS.ProcessEnv, config: StoredImageConfig): void {
   env.ECOM_IMAGE_PROVIDER = config.provider;
-  if (config.provider === 'auto') return;
-  const defaults = imageProviderDefaults(env, config.provider);
+  const defaults = imageProviderDefaults(env, config.provider, config.arkPlan);
   const baseKey = config.provider === 'task'
     ? 'IMAGE_TASK_BASE_URL'
     : config.provider === 'proxy'
@@ -424,7 +627,21 @@ function setImageEnv(env: NodeJS.ProcessEnv, config: StoredImageConfig): void {
   env[baseKey] = config.baseUrl || defaults.baseUrl;
   if (config.apiKey) env[keyKey] = config.apiKey;
   env[modelKey] = config.model || defaults.model;
-  if (config.provider === 'task' && config.resolution) env.IMAGE_TASK_RESOLUTION = config.resolution;
+  if (config.provider === 'ark') {
+    if (config.resolution) env.IMAGE_ARK_SIZE = config.resolution;
+    else delete env.IMAGE_ARK_SIZE;
+    env.IMAGE_ARK_PLAN = config.arkPlan;
+    delete env.IMAGE_TASK_RESOLUTION;
+  } else if (config.provider === 'task') {
+    if (config.resolution) env.IMAGE_TASK_RESOLUTION = config.resolution;
+    else delete env.IMAGE_TASK_RESOLUTION;
+    delete env.IMAGE_ARK_SIZE;
+    delete env.IMAGE_ARK_PLAN;
+  } else {
+    delete env.IMAGE_ARK_SIZE;
+    delete env.IMAGE_ARK_PLAN;
+    delete env.IMAGE_TASK_RESOLUTION;
+  }
 }
 
 export async function getRuntimeModelEnv(env: NodeJS.ProcessEnv = process.env): Promise<NodeJS.ProcessEnv> {

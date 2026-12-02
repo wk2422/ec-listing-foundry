@@ -2,18 +2,20 @@ import type { GlobalVisual } from '../compile/types.js';
 
 export type ImageRatio = '1:1' | '3:4' | '2:3' | '9:16';
 export type ImageQuality = 'low' | 'medium' | 'high';
-export type ImageProviderId = 'ark' | 'sensenova' | 'openai' | 'proxy' | 'task' | 'mock';
+export type ImageProviderId = 'ark' | 'sensenova' | 'openai' | 'proxy' | 'task';
 
 export interface ImageGenerateRequest {
   prompt: string;
   negativePrompt?: string;
   ratio: ImageRatio;
   quality?: ImageQuality;
+  /** 图位确认页的「高清图片」开关；仅支持高清尺寸映射的提供方会使用。 */
+  hdImages?: boolean;
   seed?: number;
   signal?: AbortSignal;
   /** 产品锁定参考图（data URL 或 URL），最多 3 张；不支持参考图的供应商会忽略。 */
   referenceImages?: string[];
-  /** 图位上下文，供 Mock 占位与参考图路由使用；真实生图忽略。 */
+  /** 图位上下文，供参考图路由使用；部分供应商会忽略。 */
   unit?: { role: string; name: string };
   visual?: GlobalVisual;
   productName?: string;
@@ -27,10 +29,8 @@ export interface ImageGenerateResult {
 
 export interface ImageProvider {
   readonly id: ImageProviderId;
-  /** 实际使用的生图模型名，用于生成记录；Mock 也可以填。 */
+  /** 实际使用的生图模型名，用于生成记录。 */
   readonly model?: string;
-  /** 可选能力：模拟每张图的调度延迟，供 Mock 展示进度；业务层按能力使用，不判断 id。 */
-  readonly simulatedDelayMs?: number;
   generate(request: ImageGenerateRequest): Promise<ImageGenerateResult>;
 }
 
@@ -41,7 +41,7 @@ export interface ProxyConfig {
   auth?: { username: string; password: string };
 }
 
-/** 模型适配层读取的环境变量（生产环境不注入 Mock）。 */
+/** 模型适配层读取的环境变量。 */
 export interface ImageEnv {
   ECOM_ENV?: string;
   NODE_ENV?: string;
@@ -54,6 +54,8 @@ export interface ImageEnv {
   IMAGE_ARK_MODEL?: string;
   /** Seedream 尺寸：1K / 1.5K / 2K / 4K 或宽x高；留空按图位比例映射。 */
   IMAGE_ARK_SIZE?: string;
+  /** 方舟接入方式：standard / coding / agent，仅用于账单计费口径。 */
+  IMAGE_ARK_PLAN?: string;
   IMAGE_SENSENOVA_BASE_URL?: string;
   IMAGE_SENSENOVA_API_KEY?: string;
   IMAGE_SENSENOVA_IMAGE_MODEL?: string;

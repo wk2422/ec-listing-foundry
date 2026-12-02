@@ -25,6 +25,8 @@ export interface RuntimePaths {
   uploadsDir: string;
   jobsDir: string;
   billingDir: string;
+  /** 本地运行统计（如视觉策略成功耗时），用于估算倒计时；不属于业务数据。 */
+  metricsDir: string;
   configDir: string;
   logsDir: string;
 }
@@ -69,6 +71,7 @@ function buildPaths(input: RuntimePathInput): RuntimePaths {
     uploadsDir: path.join(dataRoot, 'uploads'),
     jobsDir: path.join(dataRoot, 'jobs'),
     billingDir: path.join(dataRoot, 'billing'),
+    metricsDir: path.join(dataRoot, 'metrics'),
     configDir: path.join(dataRoot, 'config'),
     logsDir: path.join(dataRoot, 'logs'),
   };

@@ -8,7 +8,6 @@
  * 4. 关闭时一并释放 HTTP、SSE 与 SQLite 连接。
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { mkdirSync, openSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
@@ -34,13 +33,14 @@ import type { ImageProvider, ImageRatio } from '../src/lib/ai/types.js';
 import type { CompileResult } from '../src/lib/compile/types.js';
 import { runGenerateJob, type JobEvent } from '../src/lib/job/queue.js';
 import { selectGenerationScope } from '../src/lib/job/scope.js';
-import { clearJobRecords, listJobRecords, loadJobRecord, planJobResume, saveJobRecord, type JobRecord } from '../src/lib/job/store.js';
+import { clearJobRecords, listJobRecords, loadJobRecord, newJobId, planJobResume, saveJobRecord, type JobRecord } from '../src/lib/job/store.js';
 import { loadCatalog, type Catalog } from '../src/lib/data/catalog.js';
 
 import { buildBillingResponse } from '../src/lib/billing/bill.js';
 import { getUsdCnyRate } from '../src/lib/billing/rate.js';
 import { getBillingId, readTextUsage, runWithBillingId } from '../src/lib/billing/usage.js';
 import { createZip } from '../src/lib/export/zip.js';
+import { getStrategyEstimate, recordStrategyTiming } from '../src/lib/metrics/strategy-timing.js';
 import { describeProduct } from '../src/lib/llm/describe.js';
 import { withRateLimitRetry } from '../src/lib/llm/retry.js';
 import { generateSellingCandidates } from '../src/lib/llm/selling.js';
@@ -62,6 +62,8 @@ import {
   createRuleDraft,
   createStrategy,
   PlanRequestError,
+  streamPrompts,
+  type StrategyResult,
 } from '../src/lib/workflow/plan.js';
 import {
   ComposeRequestSchema,
@@ -75,6 +77,7 @@ import {
   SellingRequestSchema,
   StrategyRequestSchema,
   type ExportMarketing,
+  type SellingCandidate,
 } from '../src/lib/workflow/schemas.js';
 
 const UPLOADS_PREFIX = '/uploads';
@@ -87,6 +90,9 @@ export interface DesktopHost {
   openPath(target: string): Promise<void>;
   relaunch(): void;
   resetDataDir?(): Promise<{ canceled: boolean }>;
+  /** 系统设置里的备份入口：路径由主进程原生对话框选择，页面不提交路径。 */
+  exportBackup?(): Promise<{ canceled: boolean; dir?: string }>;
+  restoreBackup?(): Promise<{ canceled: boolean }>;
 }
 
 export interface StartServerOptions {
@@ -140,8 +146,12 @@ function jobsDir(): string {
 }
 
 /** 生成前检查磁盘剩余空间；不足时直接返回 507，避免跑完模型才写盘失败。 */
-async function ensureGenerationSpace(res: ServerResponse, promptCount: number): Promise<boolean> {
-  const check = await checkFreeSpace(current().paths.dataRoot, estimateGenerationBytes(promptCount));
+async function ensureGenerationSpace(
+  res: ServerResponse,
+  promptCount: number,
+  hdImages = false,
+): Promise<boolean> {
+  const check = await checkFreeSpace(current().paths.dataRoot, estimateGenerationBytes(promptCount, hdImages));
   if (check.ok) return true;
   sendError(res, 507, 'INSUFFICIENT_STORAGE', check.message, [
     `可用：${formatBytes(check.freeBytes)}`,
@@ -270,6 +280,7 @@ function buildJobRecord(
   billingId?: string,
   model?: string,
   referenceCount = 0,
+  hdImages?: boolean,
 ): JobRecord {
   return {
     id,
@@ -282,6 +293,7 @@ function buildJobRecord(
     ...(billingId ? { billingId } : {}),
     ...(model ? { model } : {}),
     ...(referenceCount > 0 ? { referenceCount } : {}),
+    ...(hdImages ? { hdImages } : {}),
   };
 }
 
@@ -305,6 +317,8 @@ function launchJob(options: {
   completed?: Record<string, string>;
   suiteId?: string;
   billingId?: string;
+  /** 图位确认页「是否输出高清图片」，写入任务记录并透传到生图提供方。 */
+  hdImages?: boolean;
 }): void {
   const state: JobState = { events: [], done: false };
   jobStates.set(options.jobId, state);
@@ -315,8 +329,8 @@ function launchJob(options: {
     compiled: options.compiled,
     provider: options.provider,
     concurrency: 4,
-    perItemDelayMs: options.provider.simulatedDelayMs ?? 0,
     referenceImages: options.referenceImages,
+    hdImages: options.hdImages,
     saveImage: (dataUrl) => saveDataUrl(dataUrl, uploadsDir(), UPLOADS_PREFIX).then((stored) => stored.url),
     completed: options.completed,
     onEvent: (event) => {
@@ -368,6 +382,8 @@ function launchJob(options: {
               })),
             options.billingId,
             options.provider.model,
+            options.referenceImages.length,
+            options.hdImages,
           ),
           jobsDir(),
         );
@@ -387,6 +403,7 @@ async function persistRunningJob(
   billingId?: string,
   model?: string,
   referenceCount = 0,
+  hdImages?: boolean,
 ): Promise<void> {
   await saveJobRecord(
     buildJobRecord(
@@ -404,6 +421,7 @@ async function persistRunningJob(
       billingId,
       model,
       referenceCount,
+      hdImages,
     ),
     jobsDir(),
   );
@@ -437,6 +455,7 @@ async function resumeIncompleteJobs(): Promise<void> {
       referenceImages: [],
       completed,
       billingId: record.billingId,
+      hdImages: record.hdImages,
     });
     console.log(`续跑未完成任务：${record.id}（已完成 ${Object.keys(completed).length}/${record.items.length} 项）`);
   }
@@ -547,6 +566,25 @@ async function serveUpload(pathname: string, res: ServerResponse): Promise<void>
   } catch {
     sendError(res, 404, 'NOT_FOUND', '文件不存在');
   }
+}
+
+/**
+ * 视觉策略成功返回后记录耗时，供下一次倒计时估算使用。
+ * 只统计 AI 成功结果：失败重试、规则草稿都不计入平均值。
+ */
+function recordStrategySuccess(
+  request: { brief: { platformKey: string } },
+  provider: { id: string; model?: string } | null,
+  startedAt: number,
+  result: StrategyResult,
+): void {
+  if (!provider || result.strategy.source !== 'ai') return;
+  void recordStrategyTiming({
+    platformKey: request.brief.platformKey,
+    provider: provider.id,
+    model: provider.model ?? '',
+    durationMs: Date.now() - startedAt,
+  });
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -672,6 +710,36 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return;
   }
 
+  if (req.method === 'POST' && pathname === '/api/system/backup/export') {
+    const desktop = current().desktop;
+    if (!desktop?.exportBackup) {
+      sendError(res, 501, 'DESKTOP_UNAVAILABLE', '当前为命令行模式，无法导出备份');
+      return;
+    }
+    try {
+      sendJson(res, 200, await desktop.exportBackup());
+    } catch (error) {
+      sendError(res, 500, 'BACKUP_EXPORT_FAILED', error instanceof Error ? error.message : '导出备份失败');
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/system/backup/restore') {
+    const desktop = current().desktop;
+    if (!desktop?.restoreBackup) {
+      sendError(res, 501, 'DESKTOP_UNAVAILABLE', '当前为命令行模式，无法从备份恢复');
+      return;
+    }
+    // 恢复会关闭服务并重启：先响应，再交给主进程处理，避免请求随连接一起中断。
+    sendJson(res, 202, { canceled: false, restarting: true });
+    setTimeout(() => {
+      void desktop.restoreBackup?.().catch((error: unknown) => {
+        current().log?.(`从备份恢复失败：${error instanceof Error ? error.message : String(error)}`);
+      });
+    }, 300);
+    return;
+  }
+
   if (req.method === 'GET' && pathname === '/api/health') {
     sendJson(res, 200, {
       ok: true,
@@ -758,12 +826,14 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         return;
       }
       const catalog = await getCatalog();
-      const entry = catalog.categoryPacks.get(parsed.data.product.categoryKey);
-      if (!entry) {
+      const categoryKey = parsed.data.product.categoryKey;
+      const platformKey = parsed.data.product.platformKey;
+      const entry = categoryKey ? catalog.categoryPacks.get(categoryKey) : undefined;
+      if (categoryKey && !entry) {
         sendError(res, 400, 'UNKNOWN_CATEGORY', '品类不存在');
         return;
       }
-      const platform = catalog.platformRules.get(parsed.data.product.platformKey);
+      const platform = platformKey ? catalog.platformRules.get(platformKey) : undefined;
       const provider = await resolveRuntimeLlmProvider();
       if (!provider) {
         sendError(
@@ -774,16 +844,122 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         );
         return;
       }
-      const description = await describeProduct(provider, {
-        productName: parsed.data.product.name,
-        categoryName: entry.pack.name,
-        platformName: platform?.rule.name ?? parsed.data.product.platformKey,
-        images: parsed.data.images,
-      });
+      const description = await withRateLimitRetry(
+        () =>
+          describeProduct(provider, {
+            productName: parsed.data.product.name,
+            categoryName: entry?.pack.name ?? '未指定品类',
+            platformName: platform?.rule.name ?? (platformKey || '未指定平台'),
+            images: parsed.data.images,
+          }),
+        '生成商品描述',
+      );
       res.setHeader('x-describe-provider', provider.id);
       sendJson(res, 200, { description, provider: provider.id });
     } catch (error) {
       sendError(res, 502, 'DESCRIBE_FAILED', error instanceof Error ? error.message : '识图描述失败');
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/selling/stream') {
+    try {
+      const parsed = SellingRequestSchema.safeParse(await readJson(req));
+      if (!parsed.success) {
+        sendError(res, 400, 'INVALID_SELLING_REQUEST', '卖点请求不合法', formatIssues(parsed.error));
+        return;
+      }
+      const catalog = await getCatalog();
+      const entry = catalog.categoryPacks.get(parsed.data.brief.categoryKey);
+      if (!entry) {
+        sendError(res, 400, 'UNKNOWN_CATEGORY', '品类不存在');
+        return;
+      }
+      const provider = await resolveRuntimeLlmProvider();
+      if (!provider) {
+        sendError(
+          res,
+          503,
+          'AI_UNAVAILABLE',
+          '未配置文本模型，无法生成卖点候选。你可以在下一步手动添加卖点。',
+        );
+        return;
+      }
+
+      res.writeHead(200, {
+        'content-type': 'application/x-ndjson; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      res.flushHeaders?.();
+      let closed = false;
+      req.once('close', () => {
+        closed = true;
+      });
+      const write = (event: Record<string, unknown>): void => {
+        if (!closed && !res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
+      };
+
+      const dimensions = [...entry.pack.sellingDimensions]
+        .sort((a, b) => a.priority - b.priority)
+        .slice(0, 6);
+      const seen = new Set<string>();
+      let emitted = 0;
+      for (const dimension of dimensions) {
+        if (closed) break;
+        try {
+          let candidate: SellingCandidate | undefined;
+          // 每个维度必须有 1 条；若模型返回重复角度，换 variation 再要一次。
+          for (let attempt = 0; attempt < 2 && !candidate; attempt += 1) {
+            const candidates = await withRateLimitRetry(
+              () =>
+                generateSellingCandidates(provider, entry.pack, parsed.data.brief, {
+                  categoryName: entry.pack.name,
+                  variation: parsed.data.variation + attempt,
+                  excludeTexts: [...parsed.data.excludeTexts, ...seen],
+                  dimensionKeys: [dimension.key],
+                }),
+              `生成卖点（${dimension.name}）`,
+              { attempts: 2, delays: [3_000] },
+            );
+            candidate = candidates.find((item) => !seen.has(item.text));
+          }
+          if (!candidate) {
+            write({
+              type: 'warn',
+              dimensionKey: dimension.key,
+              message: '该维度未能生成不重复的卖点',
+            });
+            continue;
+          }
+          seen.add(candidate.text);
+          emitted += 1;
+          write({
+            type: 'point',
+            point: { ...candidate, id: `sp_ai_${emitted}`, sort: emitted - 1 },
+          });
+        } catch (error) {
+          write({
+            type: 'warn',
+            dimensionKey: dimension.key,
+            message: error instanceof Error ? error.message : '该维度生成失败',
+          });
+        }
+      }
+
+      if (emitted === 0) {
+        write({ type: 'error', message: 'LLM 未返回可用的卖点候选' });
+      } else {
+        write({ type: 'done', provider: provider.id, total: emitted });
+      }
+      res.end();
+    } catch (error) {
+      if (!res.headersSent) {
+        sendError(res, 502, 'SELLING_FAILED', error instanceof Error ? error.message : '卖点生成失败');
+      } else {
+        res.end();
+      }
     }
     return;
   }
@@ -851,6 +1027,88 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     return;
   }
 
+  if (req.method === 'GET' && pathname === '/api/strategy/estimate') {
+    try {
+      const provider = await resolveRuntimeLlmProvider();
+      const estimate = await getStrategyEstimate({
+        platformKey: url.searchParams.get('platform') ?? '',
+        provider: provider?.id ?? '',
+        model: provider?.model ?? '',
+      });
+      sendJson(res, 200, estimate);
+    } catch (error) {
+      sendError(res, 500, 'STRATEGY_ESTIMATE_FAILED', error instanceof Error ? error.message : '读取策略耗时估计失败');
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/strategy/stream') {
+    try {
+      const input = await readJson(req);
+      const parsed = StrategyRequestSchema.safeParse(input);
+      if (!parsed.success) {
+        sendError(res, 400, 'INVALID_STRATEGY_REQUEST', '视觉策略请求不合法', formatIssues(parsed.error));
+        return;
+      }
+      const provider = await resolveRuntimeLlmProvider();
+      if (!provider) {
+        sendError(
+          res,
+          503,
+          'AI_UNAVAILABLE',
+          '未配置文本模型，无法生成视觉策略。请先在设置里配置模型后重试。',
+        );
+        return;
+      }
+      const catalog = await getCatalog();
+      res.writeHead(200, {
+        'content-type': 'application/x-ndjson; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      res.flushHeaders?.();
+      let closed = false;
+      req.once('close', () => {
+        closed = true;
+      });
+      const write = (event: Record<string, unknown>): void => {
+        if (!closed && !res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
+      };
+      try {
+        const startedAt = Date.now();
+        const result = await createStrategy(catalog, parsed.data, {
+          llmProvider: provider,
+          parallel: true,
+          onEvent: (event) => write(event as unknown as Record<string, unknown>),
+        });
+        recordStrategySuccess(parsed.data, provider, startedAt, result);
+        write({
+          type: 'done',
+          plan: result.plan,
+          strategy: result.strategy,
+          gate: result.gate,
+          issues: result.issues,
+        });
+      } catch (error) {
+        write({
+          type: 'error',
+          ...(error instanceof PlanRequestError
+            ? { code: error.code, message: error.message, issues: error.issues }
+            : { message: error instanceof Error ? error.message : '视觉策略生成失败' }),
+        });
+      }
+      res.end();
+    } catch (error) {
+      if (!res.headersSent) {
+        sendError(res, 502, 'STRATEGY_FAILED', error instanceof Error ? error.message : '视觉策略生成失败');
+      } else {
+        res.end();
+      }
+    }
+    return;
+  }
+
   if (req.method === 'POST' && pathname === '/api/strategy') {
     try {
       const input = await readJson(req);
@@ -861,10 +1119,12 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       }
       const provider = await resolveRuntimeLlmProvider();
       const catalog = await getCatalog();
+      const startedAt = Date.now();
       const result = await withRateLimitRetry(
-        () => createStrategy(catalog, parsed.data, { llmProvider: provider }),
+        () => createStrategy(catalog, parsed.data, { llmProvider: provider, parallel: true }),
         '生成视觉策略',
       );
+      recordStrategySuccess(parsed.data, provider, startedAt, result);
       sendJson(res, 200, {
         plan: result.plan,
         strategy: result.strategy,
@@ -885,6 +1145,74 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         return;
       }
       sendError(res, 502, 'STRATEGY_FAILED', error instanceof Error ? error.message : '视觉策略生成失败');
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/prompts/stream') {
+    try {
+      const input = await readJson(req);
+      const parsed = PromptRequestSchema.safeParse(input);
+      if (!parsed.success) {
+        sendError(res, 400, 'INVALID_PROMPT_REQUEST', '提示词请求不合法', formatIssues(parsed.error));
+        return;
+      }
+      const provider = await resolveRuntimeLlmProvider();
+      if (!provider) {
+        sendError(
+          res,
+          503,
+          'AI_UNAVAILABLE',
+          '未配置文本模型，无法生成提示词。请先在设置里配置模型后重试。',
+        );
+        return;
+      }
+      const catalog = await getCatalog();
+      res.writeHead(200, {
+        'content-type': 'application/x-ndjson; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+      });
+      res.flushHeaders?.();
+      let closed = false;
+      req.once('close', () => {
+        closed = true;
+      });
+      const write = (event: Record<string, unknown>): void => {
+        if (!closed && !res.writableEnded) res.write(`${JSON.stringify(event)}\n`);
+      };
+      try {
+        const result = await streamPrompts(
+          catalog,
+          parsed.data,
+          { llmProvider: provider },
+          (event) => write(event as unknown as Record<string, unknown>),
+        );
+        write({
+          type: 'done',
+          plan: result.plan,
+          gate: result.gate,
+          issues: result.issues,
+          strategy: result.strategy,
+          contents: result.contents,
+          compiled: result.compiled,
+        });
+      } catch (error) {
+        write({
+          type: 'error',
+          ...(error instanceof PlanRequestError
+            ? { code: error.code, message: error.message, issues: error.issues }
+            : { message: error instanceof Error ? error.message : '提示词生成失败' }),
+        });
+      }
+      res.end();
+    } catch (error) {
+      if (!res.headersSent) {
+        sendError(res, 502, 'PROMPT_FAILED', error instanceof Error ? error.message : '提示词生成失败');
+      } else {
+        res.end();
+      }
     }
     return;
   }
@@ -1097,13 +1425,14 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       }
       const provider = await resolveRuntimeImageProvider();
       const scope = selectGenerationScope(compiled, process.env, parsed.data.limits, parsed.data.selectedUnitKeys);
-      if (!(await ensureGenerationSpace(res, scope.prompts.length))) return;
+      if (!(await ensureGenerationSpace(res, scope.prompts.length, parsed.data.hdImages))) return;
       const items = [];
       for (const prompt of scope.prompts) {
         const result = await provider.generate({
           prompt: prompt.prompt,
           negativePrompt: prompt.negativePrompt,
           ratio: prompt.ratio as ImageRatio,
+          hdImages: parsed.data.hdImages,
           unit: { role: prompt.role, name: prompt.name },
           visual: compiled.globalVisual,
           productName: parsed.data.productName,
@@ -1148,13 +1477,13 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       const provider = await resolveRuntimeImageProvider();
       const scope = selectGenerationScope(fullCompiled, process.env, parsed.data.limits, parsed.data.selectedUnitKeys);
       const compiled: CompileResult = { ...fullCompiled, prompts: scope.prompts };
-      if (!(await ensureGenerationSpace(res, compiled.prompts.length))) return;
+      if (!(await ensureGenerationSpace(res, compiled.prompts.length, parsed.data.hdImages))) return;
       if (parsed.data.suiteId) {
         await updatePromptDocs(parsed.data.suiteId, compiled.prompts).catch((persistError: unknown) => {
           console.error('提示词回写失败：', persistError instanceof Error ? persistError.message : persistError);
         });
       }
-      const jobId = randomUUID();
+      const jobId = newJobId();
       const billingId = getBillingId();
       await persistRunningJob(
         jobId,
@@ -1164,6 +1493,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         billingId,
         provider.model,
         parsed.data.referenceImages?.length ?? 0,
+        parsed.data.hdImages,
       );
       launchJob({
         jobId,
@@ -1173,6 +1503,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         referenceImages: parsed.data.referenceImages ?? [],
         suiteId: parsed.data.suiteId,
         billingId,
+        hdImages: parsed.data.hdImages,
       });
 
       sendJson(res, 202, {
@@ -1200,6 +1531,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         prompt?: string;
         negativePrompt?: string;
         referenceImages?: unknown;
+        hdImages?: boolean;
       };
       const record = await loadJobRecord(jobsDir(), jobId);
       if (!record?.compiled) {
@@ -1216,10 +1548,13 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
         ? body.negativePrompt.trim()
         : target.negativePrompt;
       const provider = await resolveRuntimeImageProvider();
+      const hdImages = typeof body.hdImages === 'boolean' ? body.hdImages : record.hdImages;
+      if (typeof body.hdImages === 'boolean') record.hdImages = body.hdImages;
       const result = await provider.generate({
         prompt,
         negativePrompt,
         ratio: target.ratio as ImageRatio,
+        hdImages,
         unit: { role: target.role, name: target.name },
         visual: record.compiled.globalVisual,
         productName: record.productName,
@@ -1483,6 +1818,7 @@ export async function startServer(options: StartServerOptions): Promise<RunningS
     paths.uploadsDir,
     paths.jobsDir,
     paths.billingDir,
+    paths.metricsDir,
     paths.configDir,
     paths.logsDir,
   ]) {

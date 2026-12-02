@@ -1,14 +1,9 @@
 import { createArkImageProvider } from './ark.js';
-import { createMockImageProvider } from './mock.js';
 import { createOpenAIImageProvider } from './openai.js';
 import { createProxyImageProvider } from './proxy.js';
 import { createSensenovaImageProvider } from './sensenova.js';
 import { createTaskImageProvider } from './task.js';
 import type { ImageEnv, ImageProvider, ImageProviderId } from './types.js';
-
-export function isProduction(env: ImageEnv): boolean {
-  return env.ECOM_ENV === 'production' || env.NODE_ENV === 'production';
-}
 
 export function createProviderById(id: ImageProviderId, env: ImageEnv): ImageProvider {
   switch (id) {
@@ -22,9 +17,6 @@ export function createProviderById(id: ImageProviderId, env: ImageEnv): ImagePro
       return createProxyImageProvider(env);
     case 'task':
       return createTaskImageProvider(env);
-    case 'mock':
-      if (isProduction(env)) throw new Error('生产环境不允许使用 Mock 生图路由');
-      return createMockImageProvider();
     default:
       throw new Error(`未知生图提供方：${String(id)}`);
   }
@@ -32,8 +24,8 @@ export function createProviderById(id: ImageProviderId, env: ImageEnv): ImagePro
 
 /**
  * 按环境变量解析生图提供方：
- * 显式指定 > 方舟 > 商汤 > OpenAI > 第三方中转站 > 第三方中转站 >（非生产时）Mock。
- * 生产环境（ECOM_ENV=production 或 NODE_ENV=production）不提供 Mock 兜底。
+ * 显式指定 > 方舟 > 商汤 > OpenAI > 第三方中转站 > 任务式中转站。
+ * 没有任何可用配置时明确报错，不提供模拟兜底。
  */
 export function resolveImageProvider(env: ImageEnv = process.env): ImageProvider {
   const explicit = env.ECOM_IMAGE_PROVIDER;
@@ -49,6 +41,5 @@ export function resolveImageProvider(env: ImageEnv = process.env): ImageProvider
   if (env.IMAGE_TASK_BASE_URL || env.TASK_BASE_URL) {
     if (env.IMAGE_TASK_API_KEY || env.TASK_API_KEY) return createTaskImageProvider(env);
   }
-  if (!isProduction(env)) return createMockImageProvider();
-  throw new Error('生产环境未配置任何生图密钥（方舟 / 商汤 / OpenAI / 中转站）');
+  throw new Error('未配置任何生图密钥（方舟 / 商汤 / OpenAI / 中转站 / 任务式中转站）');
 }

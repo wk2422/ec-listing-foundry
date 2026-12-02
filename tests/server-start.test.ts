@@ -85,13 +85,21 @@ test('CLI 模式没有 desktop 回调时系统路由返回 501', async () => {
 
   const reset = await fetch(`${server.url}api/system/data-dir/reset`, { method: 'POST' });
   assert.equal(reset.status, 501);
+
+  const exportBackup = await fetch(`${server.url}api/system/backup/export`, { method: 'POST' });
+  assert.equal(exportBackup.status, 501);
+  assert.equal(((await exportBackup.json()) as { code: string }).code, 'DESKTOP_UNAVAILABLE');
+
+  const restoreBackup = await fetch(`${server.url}api/system/backup/restore`, { method: 'POST' });
+  assert.equal(restoreBackup.status, 501);
 });
 
 test('网络代理设置接口：默认直连，非法配置 400', async () => {
   const server = await boot();
   const current = await fetch(`${server.url}api/settings/network`);
   assert.equal(current.status, 200);
-  const body = (await current.json()) as { mode: string; source: string };
+  const body = (await current.json()) as { enabled: boolean; mode: string; source: string };
+  assert.equal(body.enabled, false);
   assert.equal(body.mode, 'direct');
   assert.equal(body.source, 'default');
 
@@ -101,6 +109,39 @@ test('网络代理设置接口：默认直连，非法配置 400', async () => {
     body: JSON.stringify({ mode: 'manual', host: '', port: '' }),
   });
   assert.equal(invalid.status, 400);
+});
+
+test('卖点流式接口在未配置文本模型时明确返回 503', async () => {
+  const previous = process.env.ECOM_LLM_PROVIDER;
+  process.env.ECOM_LLM_PROVIDER = 'none';
+  try {
+    const server = await boot();
+    const response = await fetch(`${server.url}api/selling/stream`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        brief: { name: '测试商品', categoryKey: 'home', platformKey: 'taobao' },
+        variation: 0,
+        excludeTexts: [],
+      }),
+    });
+    assert.equal(response.status, 503);
+    assert.equal(((await response.json()) as { code: string }).code, 'AI_UNAVAILABLE');
+
+    const strategy = await fetch(`${server.url}api/strategy/stream`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        brief: { name: '测试商品', categoryKey: 'home', platformKey: 'taobao' },
+        templateId: 'tpl_universal_v1',
+        selectedSellingPoints: [{ text: '卖点', dimensionKey: 'home', evidenceIds: [] }],
+      }),
+    });
+    assert.equal(strategy.status, 503);
+  } finally {
+    if (previous === undefined) delete process.env.ECOM_LLM_PROVIDER;
+    else process.env.ECOM_LLM_PROVIDER = previous;
+  }
 });
 
 test('数据目录使用注入的 dataRoot，DB/上传/任务目录落在该目录下', async () => {
@@ -145,6 +186,14 @@ test('desktop 回调注入后系统路由可用（CE 模式不 relaunch）', asy
         calls.push('reset');
         return { canceled: true };
       },
+      async exportBackup() {
+        calls.push('export-backup');
+        return { canceled: true };
+      },
+      async restoreBackup() {
+        calls.push('restore-backup');
+        return { canceled: true };
+      },
     },
   });
   servers.push(server);
@@ -162,4 +211,14 @@ test('desktop 回调注入后系统路由可用（CE 模式不 relaunch）', asy
   const body = (await select.json()) as { canceled: boolean };
   assert.equal(body.canceled, true);
   assert.equal(calls.includes('relaunch'), false);
+
+  const exported = await fetch(`${server.url}api/system/backup/export`, { method: 'POST', headers });
+  assert.equal(exported.status, 200);
+  assert.equal(((await exported.json()) as { canceled: boolean }).canceled, true);
+
+  const restored = await fetch(`${server.url}api/system/backup/restore`, { method: 'POST', headers });
+  assert.equal(restored.status, 202);
+  assert.equal(((await restored.json()) as { restarting: boolean }).restarting, true);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.ok(calls.includes('restore-backup'));
 });

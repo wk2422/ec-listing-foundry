@@ -106,6 +106,94 @@ test('chat 客户端按协议构造请求并解析 JSON 结果', async () => {
   assert.equal(result.usage?.totalTokens, 15);
 });
 
+test('普通文本不把 reasoning_content 当正文返回', async () => {
+  const fakeFetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => '',
+    json: async () => ({
+      choices: [{ message: { content: '', reasoning_content: '用户需要一段商品描述，字数统计……' } }],
+    }),
+    arrayBuffer: async () => new ArrayBuffer(0),
+    headers: { get: () => 'application/json' },
+  });
+  const provider = createOpenAICompatibleChatProvider('ark', {
+    baseUrl: 'https://ark.example/api/plan/v3',
+    apiKey: 'secret',
+    model: 'ark-code-latest',
+    fetchImpl: fakeFetch as unknown as typeof fetch,
+  });
+
+  const result = await provider.chat({
+    messages: [{ role: 'user', content: '写一段商品描述' }],
+  });
+  assert.equal(result.text, '');
+});
+
+test('JSON 任务可从 reasoning_content 提取候选 JSON', async () => {
+  const fakeFetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => '',
+    json: async () => ({
+      choices: [{ message: { content: '', reasoning_content: '先分析……最终输出：{"score": 5}' } }],
+    }),
+    arrayBuffer: async () => new ArrayBuffer(0),
+    headers: { get: () => 'application/json' },
+  });
+  const provider = createOpenAICompatibleChatProvider('ark', {
+    baseUrl: 'https://ark.example/api/plan/v3',
+    apiKey: 'secret',
+    model: 'ark-code-latest',
+    fetchImpl: fakeFetch as unknown as typeof fetch,
+  });
+
+  const result = await provider.chat({
+    messages: [{ role: 'user', content: '输出 JSON' }],
+    json: true,
+  });
+  assert.equal(result.text, '{"score": 5}');
+  assert.deepEqual(result.json, { score: 5 });
+});
+
+test('JSON 任务正文为空时自动去掉 response_format 重试一次', async () => {
+  const bodies: Array<Record<string, unknown>> = [];
+  const fakeFetch = async (_url: string, init: Record<string, unknown>) => {
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    bodies.push(body);
+    return {
+      ok: true,
+      status: 200,
+      text: async () => '',
+      json: async () => ({
+        choices: [{
+          message: bodies.length === 1
+            ? { content: '', reasoning_content: '先分析一下，不输出正文' }
+            : { content: '{"score": 6}' },
+        }],
+      }),
+      arrayBuffer: async () => new ArrayBuffer(0),
+      headers: { get: () => 'application/json' },
+    };
+  };
+  const provider = createOpenAICompatibleChatProvider('ark', {
+    baseUrl: 'https://ark.example/api/plan/v3',
+    apiKey: 'secret',
+    model: 'ark-code-latest',
+    fetchImpl: fakeFetch as unknown as typeof fetch,
+  });
+
+  const result = await provider.chat({
+    messages: [{ role: 'user', content: '输出 JSON' }],
+    json: true,
+  });
+
+  assert.equal(bodies.length, 2);
+  assert.deepEqual(bodies[0]?.response_format, { type: 'json_object' });
+  assert.equal(bodies[1]?.response_format, undefined);
+  assert.deepEqual(result.json, { score: 6 });
+});
+
 test('JSON 输出能力可关闭，仍宽松解析文本中的 JSON', async () => {
   let capturedBody: Record<string, unknown> | undefined;
   const fakeFetch = async (_url: string, init: Record<string, unknown>) => {
@@ -171,6 +259,57 @@ test('卖点生成只引用商品描述与商品图，不再绑定事实', async
   assert.match(prompt, /旧卖点文案/);
   assert.match(prompt, /哑光釉/);
   assert.doesNotMatch(prompt, /已确认的商品事实/);
+});
+
+test('识图描述过短时带上次结果重试一次', async () => {
+  const calls: ChatRequest[] = [];
+  const provider: LlmProvider = {
+    id: 'sensenova',
+    async chat(request) {
+      calls.push(request);
+      return calls.length === 1
+        ? { text: '陶瓷滤杯。' }
+        : { text: '一只米白哑光釉的陶瓷滤杯，锥形杯体，内壁有导流棱，杯身线条简洁，适合放在浅木桌面使用。' };
+    },
+  };
+
+  const description = await describeProduct(provider, {
+    productName: '陶瓷滤杯',
+    categoryName: '家居生活',
+    platformName: '淘宝/天猫',
+    images: [{ id: 'img_1', name: 'front.png', role: 'front', dataUrl: 'data:image/png;base64,AAAA' }],
+  });
+
+  assert.equal(calls.length, 2);
+  assert.match(description, /陶瓷滤杯/);
+  const retryContent = calls[1]!.messages[0]!.content as Array<{ type: string; text?: string }>;
+  assert.ok(retryContent.some((part) => part.type === 'text' && /太短/.test(part.text ?? '')));
+});
+
+test('识图描述检测到分析过程时重试，不把思考内容填进描述', async () => {
+  const calls: ChatRequest[] = [];
+  const provider: LlmProvider = {
+    id: 'ark',
+    async chat(request) {
+      calls.push(request);
+      return calls.length === 1
+        ? { text: '用户需要一段120-220字的商品描述，分2-4句。第一句：这是什么。字数统计：150。' }
+        : { text: '这是一份金椒鱼，盛在敞口金属盆中。鱼片呈白色至淡粉色，表面有油亮汤汁。图中未见独立包装，适合作为餐桌菜品。' };
+    },
+  };
+
+  const description = await describeProduct(provider, {
+    productName: '金椒鱼',
+    categoryName: '食品',
+    platformName: '淘宝/天猫',
+    images: [{ id: 'img_1', name: 'front.png', role: 'front', dataUrl: 'data:image/png;base64,AAAA' }],
+  });
+
+  assert.equal(calls.length, 2);
+  assert.match(description, /金椒鱼/);
+  assert.doesNotMatch(description, /字数统计|用户需要|第一句/);
+  const retryContent = calls[1]!.messages[0]!.content as Array<{ type: string; text?: string }>;
+  assert.ok(retryContent.some((part) => part.type === 'text' && /分析过程/.test(part.text ?? '')));
 });
 
 test('识图描述把多张商品图交给多模态模型，返回可编辑文本', async () => {

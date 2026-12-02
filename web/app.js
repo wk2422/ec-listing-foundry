@@ -38,6 +38,7 @@ const confirmTitle = document.querySelector('#confirmTitle');
 const confirmSub = document.querySelector('#confirmSub');
 const confirmBody = document.querySelector('#confirmBody');
 const confirmFoot = document.querySelector('#confirmFoot');
+const restartDock = document.querySelector('#restartDock');
 
 const state = {
   catalog: null,
@@ -67,6 +68,14 @@ const state = {
   sellingDraft: '',
   planResult: null,
   strategyDraft: null,
+  strategyLoading: false,
+  strategyStartedAt: null,
+  /** 倒计时总秒数：按「平台 + 文本模型」的历史成功耗时均值 + 15%~30% 余量；90 只是无样本时的兜底。 */
+  strategyEstimateSec: 90,
+  /** 估计来源：platform-model / platform / model / default，仅用于调试与提示。 */
+  strategyEstimateSource: 'default',
+  strategyEstimateSamples: 0,
+  promptsLoading: false,
   promptContents: [],
   strategyError: null,
   sellingError: null,
@@ -76,6 +85,8 @@ const state = {
   unitBatchMode: false,
   /** 文案是否参与生图流程：开启后提示词写入中文文案、价格与合规话术。 */
   textInImage: false,
+  /** 图位确认页「是否输出高清图片」：仅在生图分辨率选「自动」时生效，按自动档位 ×2 出图。 */
+  hdImages: false,
   compiledStale: false,
   composeLayouts: {},
   composeEditor: {
@@ -100,15 +111,19 @@ const state = {
   modelConfigLoading: false,
   modelConfigSaving: false,
   modelConfigError: null,
+  modelConfigNotice: null,
   systemInfo: null,
   systemInfoLoading: false,
   systemInfoError: null,
   networkConfig: null,
+  networkDraftEnabled: null,
   networkConfigLoading: false,
   networkConfigSaving: false,
   networkConfigError: null,
   networkTest: null,
   networkTesting: false,
+  backupBusy: false,
+  restoreBusy: false,
 };
 
 const SETTINGS_KEY = 'listingfoundry-settings-v1';
@@ -341,8 +356,69 @@ const IMAGE_MODEL_PROVIDERS = [
 ];
 const LEGACY_PROVIDER_LABELS = {
   proxy: 'OpenAI 兼容中转站（旧配置）',
-  auto: '自动选择（旧配置）',
 };
+const ARK_PLAN_OPTIONS = [
+  ['standard', '标准 API（按量付费）'],
+  ['coding', 'Coding Plan（编程套餐）'],
+  ['agent', 'Agent Plan（智能体套餐）'],
+];
+const IMAGE_ARK_PLAN_OPTIONS = ARK_PLAN_OPTIONS.filter(([value]) => value !== 'coding');
+const IMAGE_RESOLUTION_OPTIONS = {
+  ark: [
+    ['', '自动（按每张图比例）'],
+    ['1K', '1K'],
+    ['1.5K', '1.5K'],
+    ['2K', '2K'],
+    ['4K', '4K（仅部分模型支持）'],
+  ],
+  task: [
+    ['', '默认（2k）'],
+    ['1k', '1k'],
+    ['2k', '2k'],
+    ['4k', '4k'],
+  ],
+};
+const ARK_PLAN_PRESETS = {
+  standard: {
+    base: 'https://ark.cn-beijing.volces.com/api/v3',
+    textModel: 'doubao-pro-32k',
+    imageModel: 'doubao-seedream-5-5-261028',
+  },
+  coding: {
+    base: 'https://ark.cn-beijing.volces.com/api/coding/v3',
+    textModel: 'ark-code-latest',
+    imageModel: '',
+  },
+  agent: {
+    base: 'https://ark.cn-beijing.volces.com/api/plan/v3',
+    textModel: 'ark-code-latest',
+    imageModel: 'doubao-seedream-5.0-pro',
+  },
+};
+function arkPlanFromBase(base) {
+  if (String(base || '').includes('/api/coding/v3')) return 'coding';
+  if (String(base || '').includes('/api/plan/v3')) return 'agent';
+  return 'standard';
+}
+const ARK_KNOWN_MODELS = new Set(
+  Object.values(ARK_PLAN_PRESETS).flatMap((preset) => [preset.textModel, preset.imageModel]).filter(Boolean),
+);
+function applyArkPreset(kind, plan) {
+  const preset = ARK_PLAN_PRESETS[plan] ?? ARK_PLAN_PRESETS.standard;
+  const baseInput = document.querySelector(`[data-model-${kind}-base]`);
+  const modelInput = document.querySelector(`[data-model-${kind}-model]`);
+  if (baseInput) {
+    baseInput.value = preset.base;
+    baseInput.placeholder = preset.base;
+  }
+  if (modelInput) {
+    const model = kind === 'text' ? preset.textModel : preset.imageModel;
+    const current = modelInput.value.trim();
+    // 自定义模型 ID 优先保留，避免供应商更新 ID 后被预设覆盖。
+    if (!current || ARK_KNOWN_MODELS.has(current)) modelInput.value = model;
+    modelInput.placeholder = model || 'doubao-seedream-5.5';
+  }
+}
 
 /** 推理强度按各家官方支持的档位给出；DeepSeek 官方没有该参数，由模型决定。 */
 const REASONING_OPTIONS = {
@@ -421,6 +497,55 @@ function modelKeyNote(group) {
   return `已配置 ${group.keyHint || ''}${source ? ` · ${source}` : ''}`;
 }
 
+function modelProviderProfile(kind, provider) {
+  const group = kind === 'text' ? state.modelConfig?.text : state.modelConfig?.image;
+  return group?.profiles?.find((profile) => profile.provider === provider) ?? null;
+}
+
+function setModelKeyPlaceholder(kind, provider, profile) {
+  const input = document.querySelector(`[data-model-${kind}-key]`);
+  if (!input) return;
+  if (kind === 'text' && provider === 'none') {
+    input.disabled = true;
+    input.placeholder = '不需要 API Key';
+    const noneNote = document.querySelector(`[data-model-key-state="${kind}"]`);
+    if (noneNote) {
+      noneNote.className = 'key-state';
+      noneNote.textContent = '不需要 API Key';
+    }
+    return;
+  }
+  input.disabled = false;
+  input.placeholder = profile?.hasKey
+    ? '已保存，可直接使用（留空保持）'
+    : '该提供方未配置，请输入 API Key 后保存';
+  const note = document.querySelector(`[data-model-key-state="${kind}"]`);
+  if (note) {
+    note.className = `key-state ${profile?.hasKey ? 'ok' : ''}`;
+    note.textContent = kind === 'text' && provider === 'none'
+      ? '不需要 API Key'
+      : profile?.hasKey
+        ? `已配置 · ${profile.keySource === 'env' ? '来自 .env' : '已保存'}`
+        : '未配置 API Key';
+  }
+}
+
+function applyProviderProfile(kind, provider, profile) {
+  const baseInput = document.querySelector(`[data-model-${kind}-base]`);
+  const modelInput = document.querySelector(`[data-model-${kind}-model]`);
+  if (profile) {
+    if (baseInput) {
+      baseInput.value = profile.baseUrl;
+      baseInput.placeholder = profile.baseUrl;
+    }
+    if (modelInput) {
+      modelInput.value = profile.model;
+      modelInput.placeholder = profile.model;
+    }
+  }
+  setModelKeyPlaceholder(kind, provider, profile);
+}
+
 function renderModelSettings() {
   const config = state.modelConfig;
   if (state.modelConfigLoading && !config) {
@@ -435,6 +560,8 @@ function renderModelSettings() {
   if (config.text.provider !== 'none' && !config.text.hasKey) missing.push('文本模型');
   if (!config.image.hasKey) missing.push('生图模型');
   const textPreset = TEXT_MODEL_PRESETS[config.text.provider] ?? { model: 'gpt-4o-mini', base: '' };
+  const textArkPlan = config.text.arkPlan || arkPlanFromBase(config.text.baseUrl);
+  const imageArkPlan = config.image.arkPlan || arkPlanFromBase(config.image.baseUrl);
   return `
     ${missing.length
       ? `<div class="model-missing"><b>请配置模型与密钥</b><span>${missing.join('、')}还没有可用配置：数据库和 .env 环境变量都没有找到。填写下方 API Key 并保存后即可使用。</span></div>`
@@ -449,7 +576,10 @@ function renderModelSettings() {
         <label class="settings-field"><span>提供方</span>
           <select class="inp" data-model-text-provider data-previous-provider="${esc(config.text.provider)}">${settingOptions(TEXT_MODEL_PROVIDERS, config.text.provider)}</select>
         </label>
-        <label class="settings-field"><span>模型</span>
+        <label class="settings-field" data-ark-plan-field="text" ${config.text.provider === 'ark' ? '' : 'hidden'}><span>火山引擎接入方式</span>
+          <select class="inp" data-model-text-ark-plan>${settingOptions(ARK_PLAN_OPTIONS, textArkPlan)}</select>
+        </label>
+        <label class="settings-field"><span>模型 ID</span>
           <input class="inp" data-model-text-model value="${esc(config.text.model)}" placeholder="${esc(textPreset.model)}">
         </label>
         <label class="settings-field wide"><span>Base URL</span>
@@ -464,7 +594,8 @@ function renderModelSettings() {
           <input class="inp" type="password" data-model-text-key autocomplete="new-password" placeholder="${config.text.hasKey ? '留空保持不变' : '输入 API Key'}">
         </label>
       </div>
-      <p class="key-state ${config.text.hasKey ? 'ok' : ''}">${esc(modelKeyNote(config.text))}</p>
+      <p class="key-state ${config.text.hasKey ? 'ok' : ''}" data-model-key-state="text">${esc(modelKeyNote(config.text))}</p>
+      <p class="settings-note" data-ark-plan-note="text" ${config.text.provider === 'ark' ? '' : 'hidden'}>Coding Plan 用专属 Key + <code>/api/coding/v3</code>，Agent Plan 用专属 Key + <code>/api/plan/v3</code>，标准 API 用普通方舟 Key + <code>/api/v3</code>；套餐 Key 不可混用，否则会鉴权失败或产生额外费用。</p>
     </div>
     <div class="model-block">
       <div class="model-block-head"><b>生图模型</b><span>提示词生成后的图片任务</span></div>
@@ -472,26 +603,32 @@ function renderModelSettings() {
         <label class="settings-field"><span>提供方</span>
           <select class="inp" data-model-image-provider>${settingOptions(IMAGE_MODEL_PROVIDERS, config.image.provider)}</select>
         </label>
-        <label class="settings-field"><span>模型</span>
+        <label class="settings-field" data-ark-plan-field="image" ${config.image.provider === 'ark' ? '' : 'hidden'}><span>火山引擎接入方式</span>
+          <select class="inp" data-model-image-ark-plan>${settingOptions(IMAGE_ARK_PLAN_OPTIONS, imageArkPlan)}</select>
+        </label>
+        <label class="settings-field"><span>模型 ID</span>
           <input class="inp" data-model-image-model value="${esc(config.image.model)}" placeholder="gpt-image-2">
         </label>
         <label class="settings-field wide"><span>Base URL</span>
           <input class="inp" data-model-image-base value="${esc(config.image.baseUrl)}" placeholder="https://task.65536.space/v1">
         </label>
-        <label class="settings-field"><span>分辨率（第三方中转）</span>
-          <input class="inp" data-model-image-resolution value="${esc(config.image.resolution)}" placeholder="2k">
+        <label class="settings-field" data-image-resolution-field ${IMAGE_RESOLUTION_OPTIONS[config.image.provider] ? '' : 'hidden'}><span>生图分辨率</span>
+          <select class="inp" data-model-image-resolution>${settingOptions(IMAGE_RESOLUTION_OPTIONS[config.image.provider] ?? [['', '自动（由模型决定）']], config.image.resolution)}</select>
         </label>
         <label class="settings-field"><span>API Key</span>
           <input class="inp" type="password" data-model-image-key autocomplete="new-password" placeholder="${config.image.hasKey ? '留空保持不变' : '输入 API Key'}">
         </label>
       </div>
-      <p class="key-state ${config.image.hasKey ? 'ok' : ''}">${esc(modelKeyNote(config.image))}</p>
+      <p class="key-state ${config.image.hasKey ? 'ok' : ''}" data-model-key-state="image">${esc(modelKeyNote(config.image))}</p>
+      <p class="settings-note" data-ark-plan-note="image" ${config.image.provider === 'ark' ? '' : 'hidden'}>Agent Plan 生图用专属 Key + <code>/api/plan/v3</code>，可选 <code>doubao-seedream-5.5</code>、<code>5.0-pro</code>、<code>5.0-flash</code>；Coding Plan 不提供生图，请选标准 API 或 Agent Plan。</p>
+      <p class="settings-note">“自动”表示不指定固定像素档位，由 Seedream 按每个图位的 1:1 / 3:4 / 9:16 等比例选择推荐尺寸；选 1K / 1.5K / 2K 则统一使用该档位。</p>
     </div>
+    ${state.modelConfigNotice ? `<p class="settings-note"><b>${state.modelConfigNotice.error ? '保存失败：' : '保存成功：'}</b>${esc(state.modelConfigNotice.text)}</p>` : ''}
     <div class="model-save-row">
       <button class="btn btn-primary" data-action="save-model-settings" ${state.modelConfigSaving ? 'disabled' : ''}>${state.modelConfigSaving ? '保存中…' : '保存模型配置'}</button>
       <button class="btn btn-sm" data-action="reload-model-settings" ${state.modelConfigSaving ? 'disabled' : ''}>重新读取</button>
     </div>
-    <p class="settings-note">保存时优先写入数据库；数据库不可用时才落本地加密文件。API Key 只在保存时提交，读取时仅返回是否已配置（AES-256-GCM 加密）。留空保存会保留已有密钥或继续使用 .env。</p>`;
+    <p class="settings-note">模型 ID 可直接编辑；供应商更新模型 ID 后改这里即可，切换接入方式不会覆盖自定义 ID。保存时优先写入数据库；数据库不可用时才落本地加密文件。API Key 只在保存时提交，读取时仅返回是否已配置（AES-256-GCM 加密）。留空保存会保留已有密钥或继续使用 .env。</p>`;
 }
 
 async function loadModelConfig(force = false) {
@@ -502,6 +639,7 @@ async function loadModelConfig(force = false) {
   if (document.querySelector('#settingsOverlay')?.classList.contains('show')) renderSettings();
   try {
     state.modelConfig = await api('/api/settings/models');
+    state.modelConfigNotice = null;
   } catch (error) {
     state.modelConfigError = error.message || '读取模型配置失败';
   } finally {
@@ -513,19 +651,39 @@ async function loadModelConfig(force = false) {
 async function saveModelSettingsFromForm() {
   if (state.modelConfigSaving) return;
   const value = (selector) => document.querySelector(selector)?.value?.trim() ?? '';
+  const textProvider = value('[data-model-text-provider]');
+  const imageProvider = value('[data-model-image-provider]');
+  const textKey = value('[data-model-text-key]');
+  const imageKey = value('[data-model-image-key]');
+  const textLabel = TEXT_MODEL_PROVIDERS.find(([provider]) => provider === textProvider)?.[1] ?? textProvider;
+  const imageLabel = IMAGE_MODEL_PROVIDERS.find(([provider]) => provider === imageProvider)?.[1] ?? imageProvider;
+  if (textProvider !== 'none' && !textKey && !modelProviderProfile('text', textProvider)?.hasKey) {
+    state.modelConfigNotice = { error: true, text: `${textLabel}还没有配置 API Key，请填写后再保存。` };
+    renderSettings();
+    showToast(state.modelConfigNotice.text, true);
+    return;
+  }
+  if (!imageKey && !modelProviderProfile('image', imageProvider)?.hasKey) {
+    state.modelConfigNotice = { error: true, text: `${imageLabel}还没有配置 API Key，请填写后再保存。` };
+    renderSettings();
+    showToast(state.modelConfigNotice.text, true);
+    return;
+  }
   const payload = {
     text: {
-      provider: value('[data-model-text-provider]'),
+      provider: textProvider,
+      arkPlan: value('[data-model-text-ark-plan]') || 'standard',
       baseUrl: value('[data-model-text-base]'),
       model: value('[data-model-text-model]'),
-      apiKey: value('[data-model-text-key]'),
+      apiKey: textKey,
       reasoningEffort: value('[data-model-text-reasoning]'),
     },
     image: {
-      provider: value('[data-model-image-provider]'),
+      provider: imageProvider,
+      arkPlan: value('[data-model-image-ark-plan]') || 'standard',
       baseUrl: value('[data-model-image-base]'),
       model: value('[data-model-image-model]'),
-      apiKey: value('[data-model-image-key]'),
+      apiKey: imageKey,
       resolution: value('[data-model-image-resolution]'),
     },
   };
@@ -542,19 +700,21 @@ async function saveModelSettingsFromForm() {
     });
     state.modelConfig = config;
     state.modelConfigError = null;
-    renderSettings();
     const where = config.storage === 'database'
       ? '数据库'
       : config.storage === 'local' ? '本地加密文件（数据库未连接）' : '当前配置';
+    state.modelConfigNotice = { error: false, text: `已保存到${where}，可继续编辑后再次保存。` };
     showToast(`模型配置已保存到${where}`);
   } catch (error) {
-    showToast(error.message || '保存模型配置失败', true);
-    if (button) {
-      button.disabled = false;
-      button.textContent = '保存模型配置';
-    }
+    state.modelConfigError = error.message || '保存模型配置失败';
+    state.modelConfigNotice = { error: true, text: state.modelConfigError };
+    showToast(state.modelConfigError, true);
   } finally {
+    // 必须在这里结束“保存中”并重绘，否则成功保存后按钮会一直停在禁用态。
     state.modelConfigSaving = false;
+    renderSettings();
+    // 生图分辨率决定图位确认页是否显示「是否输出高清图片」，保存后同步重绘当前步骤。
+    if (state.step === 4) render();
   }
 }
 
@@ -580,7 +740,7 @@ function renderDataDirSettings() {
   if (state.systemInfoError) {
     const desktopOnly = state.systemInfoError.code === 'DESKTOP_UNAVAILABLE';
     return `<p class="settings-note">${esc(state.systemInfoError.message)}</p>
-      ${desktopOnly ? '' : '<button class="btn btn-sm" data-action="reload-system-info">重试</button>'}`;
+      ${desktopOnly ? '<p class="settings-note">数据目录迁移只在 Electron 桌面版可用；当前是 CLI 开发模式。请运行 <code>pnpm dev:desktop</code> 后再设置。</p>' : '<button class="btn btn-sm" data-action="reload-system-info">重试</button>'}`;
   }
   if (!state.systemInfo) return '<p class="settings-note">暂无数据目录信息。</p>';
   const info = state.systemInfo;
@@ -598,6 +758,15 @@ function renderDataDirSettings() {
     </div>`;
 }
 
+function renderBackupSettings() {
+  return `
+    <p class="settings-note">备份包含数据库（清空模型/代理配置）、任务与账单；上传图、配置与日志不纳入。恢复前会先快照当前数据，并在重启后提示重新配置。</p>
+    <div class="model-save-row">
+      <button class="btn btn-sm" data-action="export-backup" ${state.backupBusy ? 'disabled' : ''}>${state.backupBusy ? '导出中…' : '导出备份…'}</button>
+      <button class="btn btn-sm" data-action="restore-backup" ${state.restoreBusy ? 'disabled' : ''}>${state.restoreBusy ? '恢复中…' : '从备份恢复…'}</button>
+    </div>`;
+}
+
 function renderNetworkSettings() {
   if (state.networkConfigLoading && !state.networkConfig) {
     return '<p class="settings-note">正在读取网络代理…</p>';
@@ -608,23 +777,28 @@ function renderNetworkSettings() {
   }
   if (!state.networkConfig) return '<p class="settings-note">暂无网络代理配置。</p>';
   const config = state.networkConfig;
+  const enabled = state.networkDraftEnabled === null ? Boolean(config.enabled) : state.networkDraftEnabled;
   const source = NETWORK_SOURCE_LABEL[config.source] ?? config.source;
+  const toggle = `
+    <label class="check-line switch-line"><span>启用网络代理</span>
+      <span class="switch"><input type="checkbox" data-network-enabled ${enabled ? 'checked' : ''}><span class="switch-slider"></span></span>
+    </label>`;
+  if (!enabled) {
+    return `${toggle}
+      <p class="settings-note">当前未启用代理，文本、生图和汇率请求均直连。打开开关后再填写代理信息；关闭时不会配置代理，也不会向模型适配器注入代理环境变量。</p>
+      <div class="model-save-row"><button class="btn btn-sm" data-action="reload-network-settings">刷新</button></div>`;
+  }
   const test = state.networkTest;
   const testText = test
     ? test.results.map((item) => `${item.reachable ? '✓' : '✗'} ${esc(item.target)}${item.error ? `（${esc(item.error)}）` : ''}`).join('　')
     : '';
   return `
+    ${toggle}
     <div class="model-source-row">
       <span>配置来源：<b>${esc(source)}</b></span>
-      <span>${config.mode === 'manual' ? '手动 HTTP(S) 代理' : '直连'}</span>
+      <span>手动 HTTP(S) 代理</span>
     </div>
     <div class="settings-grid">
-      <label class="settings-field"><span>模式</span>
-        <select class="inp" data-network-mode>
-          <option value="direct" ${config.mode === 'direct' ? 'selected' : ''}>直连</option>
-          <option value="manual" ${config.mode === 'manual' ? 'selected' : ''}>手动 HTTP(S) 代理</option>
-        </select>
-      </label>
       <label class="settings-field"><span>主机</span>
         <input class="inp" data-network-host value="${esc(config.host)}" placeholder="127.0.0.1">
       </label>
@@ -638,7 +812,7 @@ function renderNetworkSettings() {
         <input class="inp" type="password" data-network-password autocomplete="new-password" placeholder="${config.hasPassword ? '留空保持不变' : '可选'}">
       </label>
     </div>
-    <p class="settings-note">只支持 HTTP/HTTPS 代理，不支持 SOCKS5/PAC。代理同时作用于文本、生图和汇率请求；代理不可用时 AI 会明确报错，不会静默直连。直连模式会清除旧环境变量。</p>
+    <p class="settings-note">只支持 HTTP/HTTPS 代理，不支持 SOCKS5/PAC。代理同时作用于文本、生图和汇率请求；代理不可用时 AI 会明确报错，不会静默直连。关闭开关会清除旧环境变量。</p>
     <div class="model-save-row">
       <button class="btn btn-primary" data-action="save-network-settings" ${state.networkConfigSaving ? 'disabled' : ''}>${state.networkConfigSaving ? '保存中…' : '保存代理配置'}</button>
       <button class="btn btn-sm" data-action="test-network" ${state.networkTesting ? 'disabled' : ''}>${state.networkTesting ? '测试中…' : '测试连接'}</button>
@@ -671,6 +845,7 @@ async function loadNetworkConfig(force = false) {
   if (document.querySelector('#settingsOverlay')?.classList.contains('show')) renderSettings();
   try {
     state.networkConfig = await api('/api/settings/network');
+    state.networkDraftEnabled = null;
   } catch (error) {
     state.networkConfigError = { message: error.message || '读取网络代理配置失败' };
   } finally {
@@ -682,12 +857,33 @@ async function loadNetworkConfig(force = false) {
 function collectNetworkForm() {
   const value = (selector) => document.querySelector(selector)?.value?.trim() ?? '';
   return {
-    mode: value('[data-network-mode]') === 'manual' ? 'manual' : 'direct',
+    enabled: true,
     host: value('[data-network-host]'),
     port: value('[data-network-port]'),
     username: value('[data-network-username]'),
     password: value('[data-network-password]'),
   };
+}
+
+async function setNetworkEnabled(enabled) {
+  if (enabled) {
+    state.networkDraftEnabled = true;
+    renderSettings();
+    return;
+  }
+  try {
+    state.networkConfig = await api('/api/settings/network', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: false }),
+    });
+    state.networkDraftEnabled = null;
+    state.networkTest = null;
+    state.networkConfigError = null;
+    showToast('已关闭网络代理，当前使用直连');
+  } catch (error) {
+    showToast(error.message || '关闭网络代理失败', true);
+  }
+  renderSettings();
 }
 
 async function saveNetworkSettingsFromForm() {
@@ -701,7 +897,8 @@ async function saveNetworkSettingsFromForm() {
     });
     state.networkConfigError = null;
     state.networkTest = null;
-    showToast(state.networkConfig.mode === 'manual' ? '已保存手动代理' : '已切换为直连');
+    state.networkDraftEnabled = null;
+    showToast('已保存并启用 HTTP(S) 代理');
   } catch (error) {
     showToast(error.message || '保存网络代理失败', true);
   } finally {
@@ -724,6 +921,36 @@ async function testNetworkSettings() {
     state.networkTest = null;
   } finally {
     state.networkTesting = false;
+    renderSettings();
+  }
+}
+
+async function exportBackupFromSettings() {
+  if (state.backupBusy) return;
+  state.backupBusy = true;
+  renderSettings();
+  try {
+    const result = await api('/api/system/backup/export', { method: 'POST' });
+    if (!result?.canceled && result?.dir) showToast(`备份已导出：${result.dir}`);
+  } catch (error) {
+    showToast(error.message || '导出备份失败', true);
+  } finally {
+    state.backupBusy = false;
+    renderSettings();
+  }
+}
+
+async function restoreBackupFromSettings() {
+  if (state.restoreBusy) return;
+  state.restoreBusy = true;
+  renderSettings();
+  try {
+    const result = await api('/api/system/backup/restore', { method: 'POST' });
+    if (!result?.canceled) showToast('已提交恢复请求，请按弹窗提示确认…');
+  } catch (error) {
+    showToast(error.message || '从备份恢复失败', true);
+  } finally {
+    state.restoreBusy = false;
     renderSettings();
   }
 }
@@ -811,6 +1038,10 @@ function renderSettings() {
       ${renderDataDirSettings()}
     </section>
     <section class="settings-section">
+      <h3>备份与恢复</h3>
+      ${renderBackupSettings()}
+    </section>
+    <section class="settings-section">
       <h3>网络代理</h3>
       ${renderNetworkSettings()}
     </section>
@@ -874,6 +1105,61 @@ async function apiRaw(path, options = {}) {
 
 async function api(path, options = {}) {
   return (await apiRaw(path, options)).data;
+}
+
+async function streamNdjson(path, payload, onEvent) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-billing-id': billingId,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const details = Array.isArray(body.issues) && body.issues.length ? `：${body.issues.join('；')}` : '';
+    const error = new Error(`${body.message || `请求失败（${response.status}）`}${details}`);
+    error.body = body;
+    error.status = response.status;
+    throw error;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('当前浏览器不支持流式响应');
+  const decoder = new TextDecoder();
+  let buffer = '';
+  const handleLine = (line) => {
+    const text = line.trim();
+    if (!text) return;
+    let event;
+    try {
+      event = JSON.parse(text);
+    } catch {
+      return;
+    }
+    if (event.type === 'error') {
+      const error = new Error(event.message || '生成失败');
+      error.body = event;
+      throw error;
+    }
+    onEvent(event);
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) handleLine(line);
+  }
+  if (buffer.trim()) handleLine(buffer);
+}
+
+async function streamSelling(payload, onPoint) {
+  await streamNdjson('/api/selling/stream', payload, (event) => {
+    if (event.type === 'point' && event.point) onPoint(event.point);
+    if (event.type === 'warn') console.warn('[selling]', event.message);
+  });
 }
 
 async function apiBlob(path, options = {}) {
@@ -1050,6 +1336,10 @@ function selectedPoints() {
     .sort((a, b) => a.sort - b.sort);
 }
 
+function canDescribeProduct() {
+  return Boolean(state.product.name.trim() && state.images.length > 0);
+}
+
 function canEnterInfo() {
   return Boolean(
     state.product.name.trim() &&
@@ -1097,7 +1387,7 @@ async function addFiles(fileList) {
         const uploaded = await api('/api/images', { method: 'POST', body: JSON.stringify({ name: file.name, dataUrl }) });
         url = uploaded.url;
       } catch {
-        // 上传失败回退为本地 data URL，Mock 仍可嵌入
+        // 上传失败回退为本地 data URL，便于在预览中继续展示
       }
       state.images.push({ id: makeImageId(), name: file.name, role: 'front', url, previewUrl: dataUrl });
       added += 1;
@@ -1191,7 +1481,7 @@ function buildBrief() {
 }
 
 async function describeProductImages({ silent = false } = {}) {
-  if (!canEnterInfo()) throw new Error('先填写品名、品类、平台并上传至少 1 张图');
+  if (!canDescribeProduct()) throw new Error('AI 识图需要先填写商品名并上传至少 1 张商品图');
   if (!silent) beginAction('describe-product', 'AI 正在识图写商品描述…');
   try {
     const data = await api('/api/describe', {
@@ -1239,43 +1529,14 @@ function normalizeSellingText(text) {
   return String(text ?? '').replace(/\s+/g, '').toLowerCase();
 }
 
-async function loadSelling({ regenerate = false } = {}) {
-  const hasDescription = await ensureDescription();
-  if (!hasDescription) {
-    state.selling = state.selling ?? [];
-    throw new Error('还没有商品描述；可以点「AI 识图生成」或手动填写，也可以直接手动添加卖点');
-  }
-  const previous = state.selling ?? [];
-  state.sellingError = null;
-  const variation = regenerate ? state.sellingVariation + 1 : state.sellingVariation;
-  if (regenerate) state.sellingVariation = variation;
-  let candidates = [];
-  try {
-    const response = await api('/api/selling', {
-      method: 'POST',
-      body: JSON.stringify({
-        brief: buildBrief(),
-        variation,
-        excludeTexts: regenerate
-          ? previous.filter((item) => item.source !== 'custom').map((item) => item.text)
-          : [],
-      }),
-    });
-    candidates = response.selling ?? [];
-  } catch (error) {
-    state.selling = state.selling ?? [];
-    state.sellingError = error.message;
-    throw error;
-  }
-
+function mergeSellingCandidates(previous, candidates, regenerate) {
   if (!regenerate) {
-    state.selling = candidates.map((candidate) => {
+    return candidates.map((candidate) => {
       const old = previous.find((item) => item.dimensionKey === candidate.dimensionKey);
       return old
         ? { ...candidate, text: old.text, selected: old.selected, sort: old.sort }
         : candidate;
     });
-    return;
   }
 
   const custom = previous.filter((item) => item.source === 'custom');
@@ -1289,7 +1550,44 @@ async function loadSelling({ regenerate = false } = {}) {
       ...candidate,
       selected: selectedKeys.has(normalizeSellingText(candidate.text)),
     }));
-  state.selling = [...fresh, ...custom].map((point, index) => ({ ...point, sort: index }));
+  return [...fresh, ...custom].map((point, index) => ({ ...point, sort: index }));
+}
+
+async function loadSelling({ regenerate = false } = {}) {
+  const hasDescription = await ensureDescription();
+  if (!hasDescription) {
+    state.selling = state.selling ?? [];
+    throw new Error('还没有商品描述；可以点「AI 识图生成」或手动填写，也可以直接手动添加卖点');
+  }
+  const previous = state.selling ?? [];
+  state.sellingError = null;
+  const variation = regenerate ? state.sellingVariation + 1 : state.sellingVariation;
+  if (regenerate) state.sellingVariation = variation;
+  const candidates = [];
+  try {
+    await streamSelling(
+      {
+        brief: buildBrief(),
+        variation,
+        excludeTexts: regenerate
+          ? previous.filter((item) => item.source !== 'custom').map((item) => item.text)
+          : [],
+      },
+      (point) => {
+        candidates.push(point);
+        state.selling = mergeSellingCandidates(previous, candidates, regenerate);
+        render();
+      },
+    );
+  } catch (error) {
+    state.selling = state.selling ?? [];
+    state.sellingError = error.message;
+    throw error;
+  }
+  if (candidates.length === 0) {
+    state.selling = state.selling ?? [];
+    throw new Error('LLM 未返回可用的卖点候选');
+  }
 }
 
 async function refreshSelling() {
@@ -1415,7 +1713,7 @@ function renderProductStep() {
           <div style="font-size:10.5px">JPG / PNG / WebP · 单张 ≤ 8MB</div>
         </label>
 
-        <div class="section-head" style="margin-top:24px"><h2 class="section-title">商品描述<i class="req" aria-hidden="true">*</i></h2><span class="section-head-right"><button class="btn btn-sm btn-ghost" data-action="load-demo">载入示例</button><button class="btn btn-sm btn-violet" data-action="describe-product" ${state.busy || !canEnterInfo() ? 'disabled' : ''}>${state.pendingAction === 'describe-product' ? '识图中…' : 'AI 识图生成'}</button></span></div>
+        <div class="section-head" style="margin-top:24px"><h2 class="section-title">商品描述<i class="req" aria-hidden="true">*</i></h2><span class="section-head-right"><button class="btn btn-sm btn-ghost" data-action="load-demo">载入示例</button><button class="btn btn-sm btn-violet" data-action="describe-product" ${state.busy || !canDescribeProduct() ? 'disabled' : ''} title="${canDescribeProduct() ? '根据商品图生成描述' : '需要先填写商品名并上传至少 1 张商品图'}">${state.pendingAction === 'describe-product' ? '识图中…' : 'AI 识图生成'}</button></span></div>
         <div class="field">
           <label for="f-description"><span>可使用 AI 识图生成，先填充后修改</span></label>
           <textarea class="inp" id="f-description" data-brief-field="description" rows="7" placeholder="上传商品图后，点「AI 识图生成」；看不清的地方它会写不确定。">${esc(state.brief.description)}</textarea>
@@ -1447,7 +1745,7 @@ function renderSellingStep() {
     <p class="step-lede">卖点由 AI 根据商品描述、商品图和品类卖点维度等信息自动生成。遇到好的想法可以手动补充。不满意可以重新生成。</p>
     <div class="notice"><span>※</span><span>已选 <strong data-counter="selling">${selected.length}</strong> / 6 条，排序只作为 AI 生成的参考顺序。</span></div>
     ${state.sellingError ? `<div class="notice"><span>!</span><span>${esc(state.sellingError)}</span><button class="btn btn-sm" data-action="regenerate-selling" ${state.busy ? 'disabled' : ''}>重试</button></div>` : ''}
-    ${state.strategyError ? `<div class="notice"><span>!</span><span>${esc(state.strategyError)}</span><button class="btn btn-sm" data-action="rule-draft" ${state.busy ? 'disabled' : ''}>生成规则草稿</button></div>` : ''}
+    ${state.strategyError ? `<div class="notice"><span>!</span><span>${esc(state.strategyError)}</span><span class="action-group"><button class="btn btn-sm" data-action="generate-strategy" ${state.busy ? 'disabled' : ''}>重新生成策略</button></span></div>` : ''}
     <div class="section-head">
       <h2 class="section-title">卖点候选<i class="req" aria-hidden="true">*</i></h2>
       <span class="section-head-right">
@@ -1461,7 +1759,7 @@ function renderSellingStep() {
         const risky = point.risk === 'no_evidence';
         return `<article class="candidate ${point.selected ? 'selected' : ''} ${risky ? 'risky' : ''}">
           <input class="candidate-check" type="checkbox" data-candidate-select="${esc(point.id)}" ${point.selected ? 'checked' : ''} aria-label="选择${esc(point.dimensionName)}">
-          <span class="dimension-tag">${esc(point.dimensionName)}</span>
+          <button type="button" class="dimension-tag" data-candidate-toggle="${esc(point.id)}" aria-pressed="${point.selected ? 'true' : 'false'}" title="点击选中/取消这条卖点">${esc(point.dimensionName)}</button>
           <input class="candidate-text" type="text" data-candidate-text="${esc(point.id)}" value="${esc(point.text)}" aria-label="${esc(point.dimensionName)}文案">
           <span class="candidate-meta">
             ${sourceTag(point)}
@@ -1752,12 +2050,12 @@ function renderMarketing(marketing) {
   const bulletText = bullets.length ? bullets.map((item) => esc(item)).join('；') : '—';
   const keywordText = keywords.length ? keywords.map((item) => esc(item)).join('、') : '—';
   const flagText = flags.length ? flags.map((item) => esc(item)).join('；') : '未触发禁用词改写';
-  return `<div class="mkt-panel">
+  return `<div class="mkt-panel mkt-card">
     <div class="bg-head mkt-head">
       <span class="bg-tag" style="background:var(--blue)">营销文案</span>
       <span class="bg-meta">按类别整理 · 与图内文字分离</span>
       <span class="bg-actions">
-        <button class="btn btn-sm" data-action="regenerate-marketing" ${busy ? 'disabled' : ''}>${regenerating ? '生成中…' : '↻ 重新生成'}</button>
+        <button class="btn btn-sm" data-action="regenerate-marketing" ${busy ? 'disabled' : ''}>${regenerating ? '生成中…' : '重新生成文案'}</button>
         <button class="btn btn-sm" data-action="copy-marketing">复制文案包</button>
       </span>
     </div>
@@ -1786,7 +2084,7 @@ function strategyField(label, field, value, multiline = false, hint = '', autoGr
 function autoGrowTextareas(root = document) {
   for (const area of root.querySelectorAll('textarea[data-autogrow]')) {
     area.style.height = 'auto';
-    area.style.height = `${Math.min(area.scrollHeight + 2, 420)}px`;
+    area.style.height = `${area.scrollHeight + 2}px`;
   }
 }
 
@@ -2059,7 +2357,7 @@ function renderStrategyEditor(result) {
       </div>
     </div>
     ${result.issues?.length ? `<div class="notice"><span>!</span><span>计划校验提示：${result.issues.map(esc).join('；')}</span></div>` : ''}
-    ${state.strategyError ? `<div class="notice"><span>!</span><span>${esc(state.strategyError)}。可以重试，或点底部「生成规则草稿」。</span></div>` : ''}
+    ${state.strategyError ? `<div class="notice"><span>!</span><span>${esc(state.strategyError)}</span><span class="action-group"><button class="btn btn-sm" data-action="generate-strategy" ${state.busy ? 'disabled' : ''}>重新生成</button></span></div>` : ''}
     ${strategy.source === 'rule' || state.ruleDraft ? `<div class="notice"><span>!</span><span>当前是规则草稿，AI 未参与；只用于临时占位，建议重新生成。</span></div>` : ''}
     <div class="bg">
       <div class="bg-head">
@@ -2069,7 +2367,7 @@ function renderStrategyEditor(result) {
       </div>
       <div class="strategy-summary">
         ${strategyField('视觉主题', 'theme', strategy.theme)}
-        ${strategyField('为什么这样定', 'rationale', strategy.rationale, 2)}
+        ${strategyField('为什么这样定', 'rationale', strategy.rationale, 2, '', true)}
         <div class="strategy-grid strategy-grid-3">
           ${strategyField('氛围词', 'mood', strategy.mood.join('、'), false, '2–4 个，用顿号分隔')}
           <div class="field">
@@ -2079,12 +2377,12 @@ function renderStrategyEditor(result) {
               <span class="color-swatch" data-color-preview="background" style="background:${safeHex(strategy.background.hex)}" title="${esc(strategy.background.hex)}"></span>
             </div>
           </div>
-          ${strategyField('背景材质', 'backgroundDescription', strategy.background.description)}
+          ${strategyField('背景材质', 'backgroundDescription', strategy.background.description, 2, '', true)}
         </div>
         ${themePaletteField(strategy.palette)}
         <div class="strategy-grid strategy-grid-3">
-          ${strategyField('光线', 'light', strategy.light, 2)}
-          ${strategyField('纹理/质感', 'texture', strategy.texture, 2)}
+          ${strategyField('光线', 'light', strategy.light, 2, '', true)}
+          ${strategyField('纹理/质感', 'texture', strategy.texture, 2, '', true)}
           ${strategyTagField('材质', 'materials', strategy.materials, '回车新增；点右侧箭头展开候选')}
         </div>
         <div class="strategy-grid strategy-grid-2">
@@ -2098,7 +2396,6 @@ function renderStrategyEditor(result) {
     <div class="step-actions">
       <button class="btn btn-ghost" data-action="to-selling">← 返回卖点</button>
       <div class="action-group">
-        <button class="btn" data-action="rule-draft" ${state.busy ? 'disabled' : ''}>生成规则草稿</button>
         <button class="btn btn-primary" data-action="to-plan" ${state.busy ? 'disabled' : ''}>下一步：图位确认 →</button>
       </div>
     </div>`;
@@ -2139,10 +2436,24 @@ function unitFieldMeta(unit) {
   };
 }
 
+/**
+ * 「是否输出高清图片」只在「生图分辨率」选「自动」时生效：
+ * 固定档位下不显示开关，也不把高清参数带给生图任务。
+ */
+function isAutoImageResolution() {
+  return !state.modelConfig?.image?.resolution;
+}
+
+function hdImagesEnabled() {
+  return Boolean(state.hdImages) && isAutoImageResolution();
+}
+
 function renderUnitPlanStep(result) {
   const plan = result.plan;
   const strategy = state.strategyDraft ?? result.strategy;
   const points = selectedPoints();
+  const hdAvailable = isAutoImageResolution();
+  if (!hdAvailable) state.hdImages = false;
   ensureUnitParticipation(plan, { preserve: true });
   const allUnits = allPlanUnits();
   const kind = state.tab === 'detail' ? 'detail' : 'main';
@@ -2188,6 +2499,18 @@ function renderUnitPlanStep(result) {
       </label>
       <p class="text-mode-hint">切换后会重新生成提示词；开启时白底图仍保持无字抠图，避免违反平台规则。</p>
     </div>
+    ${hdAvailable ? `<div class="text-mode-card hd-mode-card ${state.hdImages ? 'is-on' : ''}">
+      <label class="text-mode-label">
+        <span class="switch"><input type="checkbox" data-field="hdImages" ${state.hdImages ? 'checked' : ''}><span class="switch-slider"></span></span>
+        <span class="text-mode-text">
+          <b>是否输出高清图片</b>
+          <span>${state.hdImages
+            ? '已开启：按「自动」档位的推荐尺寸 ×2 输出，最长边不超过 4096；生成耗时、体积和费用可能增加。'
+            : '已关闭：按「自动」档位的推荐尺寸输出。'}</span>
+        </span>
+        <span class="text-mode-state">${state.hdImages ? '高清输出 · 开启' : '标准输出 · 关闭'}</span>
+      </label>
+    </div>` : ''}
     ${state.unitBatchMode ? `<div class="batch-bar">
       <span><b>批量管理</b> · 本页${kindLabel}已选 <b>${participatingKind} / ${units.length}</b> 个；勾选表示参与提示词生成</span>
       <span class="batch-actions">
@@ -2249,9 +2572,9 @@ function renderUnitPlanStep(result) {
               ${meta.selling
                 ? `<label class="unit-plan-field unit-plan-wide"><span>${esc(meta.sellingLabel)}</span><select class="inp" data-unit-field="sellingPoint">${options}</select></label>`
                 : `<input type="hidden" data-unit-field="sellingPoint" value="${esc(item.sellingPoint)}">`}
-              <label class="unit-plan-field unit-plan-wide"><span>${esc(meta.focusLabel)}</span><textarea class="inp" rows="2" data-unit-field="focus">${esc(item.focus)}</textarea></label>
-              <label class="unit-plan-field"><span>${esc(meta.proofLabel)}</span><textarea class="inp" rows="2" data-unit-field="proof">${esc(item.proof)}</textarea></label>
-              <label class="unit-plan-field"><span>${esc(meta.rationaleLabel)}</span><textarea class="inp" rows="2" data-unit-field="rationale">${esc(item.rationale)}</textarea></label>
+              <label class="unit-plan-field unit-plan-wide"><span>${esc(meta.focusLabel)}</span><textarea class="inp" rows="2" data-autogrow data-unit-field="focus">${esc(item.focus)}</textarea></label>
+              <label class="unit-plan-field"><span>${esc(meta.proofLabel)}</span><textarea class="inp" rows="2" data-autogrow data-unit-field="proof">${esc(item.proof)}</textarea></label>
+              <label class="unit-plan-field"><span>${esc(meta.rationaleLabel)}</span><textarea class="inp" rows="2" data-autogrow data-unit-field="rationale">${esc(item.rationale)}</textarea></label>
             </div>
             ${compiledPrompt
               ? `<details class="unit-plan-prompt"><summary>查看当前提示词</summary><pre>${esc(compiledPrompt.prompt)}</pre></details>`
@@ -2394,14 +2717,22 @@ function renderStage() {
   if (state.step === 3) {
     body = state.planResult
       ? renderStrategyEditor(state.planResult)
-      : '<div class="stage-loading">还没有视觉策略。请返回卖点页，点「生成视觉策略」。</div>';
+      : state.strategyLoading
+        ? '<div class="stage-loading">已进入视觉策略页，AI 正在生成全局主题与各图位策略…</div>'
+        : state.strategyError
+          ? `<div class="notice"><span>!</span><span>视觉策略生成失败：${esc(state.strategyError)}</span></div><div class="model-save-row"><button class="btn btn-primary" data-action="generate-strategy">重新生成</button><button class="btn btn-sm" data-action="to-selling">返回卖点</button></div>`
+          : '<div class="stage-loading">还没有视觉策略。请返回卖点页，点「生成视觉策略」。</div>';
   }
   if (state.step === 4) {
     body = state.planResult
       ? renderUnitPlanStep(state.planResult)
       : '<div class="stage-loading">还没有图位。请先返回视觉风格页生成方案。</div>';
   }
-  if (state.step === 5) body = renderPlanStep();
+  if (state.step === 5) {
+    body = state.promptsLoading && !(state.planResult?.compiled?.prompts?.length)
+      ? '<div class="stage-loading">已进入提示词页，AI 正在按图位生成画面内容；完成的图位会陆续出现。</div>'
+      : renderPlanStep();
+  }
   if (state.step === 6) body = renderResultsStep();
   stage.innerHTML = `<div class="stage-inner">${body}</div>`;
   autoGrowTextareas(stage);
@@ -2420,7 +2751,13 @@ function updateProgress() {
   progressEl.classList.toggle('show', active);
   progressEl.setAttribute('aria-hidden', active ? 'false' : 'true');
   const fallback = state.jobActive ? '正在生成图片，逐张更新…' : '处理中，请稍候…';
-  progressTxtEl.textContent = state.progressText || (active ? fallback : '');
+  let text = state.progressText || (active ? fallback : '');
+  if (state.strategyLoading && state.strategyStartedAt) {
+    const elapsed = Math.floor((Date.now() - state.strategyStartedAt) / 1000);
+    const remaining = (state.strategyEstimateSec ?? 90) - elapsed;
+    text += remaining > 0 ? ` · 预计剩余 ${remaining} 秒` : ' · 即将完成';
+  }
+  progressTxtEl.textContent = text;
 }
 
 function beginAction(action, text) {
@@ -2443,7 +2780,7 @@ function updateChrome() {
   const generate = document.querySelector('[data-action="generate-strategy"]');
   if (generate) generate.disabled = selectedPoints().length === 0 || state.busy || Boolean(state.pendingAction);
   setActionButton('regenerate-selling', '↻ 重新生成', '抽卡中…');
-  setActionButton('describe-product', 'AI 识图生成', '识图中…', state.images.length === 0);
+  setActionButton('describe-product', 'AI 识图生成', '识图中…', !canDescribeProduct());
 }
 
 function render() {
@@ -2484,6 +2821,7 @@ function loadDemo() {
   state.unitParticipation = {};
   state.unitBatchMode = false;
   state.textInImage = false;
+  state.hdImages = false;
   state.compiledStale = false;
   state.composeLayouts = {};
   state.generated = {};
@@ -2496,17 +2834,73 @@ function loadDemo() {
   showToast('示例已载入；图片仅为占位示意');
 }
 
+/**
+ * 生成前先取倒计时估计：后端按「平台 + 文本模型」统计成功响应时间均值，
+ * 再叠加 15%~30% 余量。取不到时保留上一次的值（初始为 90 秒兜底）。
+ */
+async function loadStrategyEstimate() {
+  try {
+    const platform = encodeURIComponent(state.product.platformKey || '');
+    const data = await api(`/api/strategy/estimate?platform=${platform}`);
+    const seconds = Math.round(Number(data?.seconds));
+    if (Number.isFinite(seconds) && seconds > 0) {
+      state.strategyEstimateSec = seconds;
+      state.strategyEstimateSource = data?.source ?? 'default';
+      state.strategyEstimateSamples = Number(data?.samples) || 0;
+    }
+  } catch {
+    // 估计失败不影响生成，沿用上次估计
+  }
+}
+
 async function generateStrategy() {
   const points = selectedPoints();
   if (!points.length) return;
   state.busy = true;
   state.strategyError = null;
+  state.strategyLoading = true;
   state.progressText = 'AI 正在生成视觉风格…';
   updateChrome();
+  render();
+  // 倒计时按历史成功耗时估算；先取估计再开始计时，避免把请求耗时算进倒计时。
+  await loadStrategyEstimate();
+  state.strategyStartedAt = Date.now();
+  updateChrome();
   try {
-    const result = await api('/api/strategy', {
-      method: 'POST',
-      body: JSON.stringify({
+    const placeholder = {
+      source: 'ai',
+      rationale: '',
+      theme: '',
+      mood: [],
+      background: { hex: '#FFFFFF', description: '' },
+      palette: [],
+      light: '',
+      materials: [],
+      texture: '',
+      composition: [],
+      avoid: [],
+      consistencyRules: [],
+      units: [],
+    };
+    let planMeta = state.planResult?.plan ?? null;
+    let gateMeta = state.planResult?.gate ?? null;
+    let issueMeta = state.planResult?.issues ?? [];
+    const applyStrategy = (strategy, plan = planMeta) => {
+      if (!plan) return;
+      state.planResult = {
+        plan,
+        strategy,
+        gate: gateMeta,
+        issues: issueMeta,
+        compiled: null,
+        contents: [],
+      };
+      state.strategyDraft = JSON.parse(JSON.stringify(strategy));
+      render();
+    };
+    await streamNdjson(
+      '/api/strategy/stream',
+      {
         brief: buildBrief(),
         templateId: state.catalog.template.id,
         selectedSellingPoints: points.map((point) => ({
@@ -2514,29 +2908,65 @@ async function generateStrategy() {
           dimensionKey: point.dimensionKey,
           evidenceIds: point.evidenceIds,
         })),
-      }),
-    });
-    state.planResult = {
-      plan: result.plan,
-      strategy: result.strategy,
-      gate: result.gate,
-      issues: result.issues,
-      compiled: null,
-      contents: [],
-    };
-    state.strategyDraft = JSON.parse(JSON.stringify(result.strategy));
-    state.promptContents = [];
-    state.ruleDraft = false;
-    state.promptSelection = {};
-    state.unitParticipation = {};
-    ensureUnitParticipation(result.plan, { preserve: false });
-    state.unitBatchMode = false;
-    state.compiledStale = false;
-    state.composeLayouts = {};
-    closeComposeEditor();
-    state.generationScope = null;
-    state.tab = 'main';
-    await goStep(3);
+      },
+      (event) => {
+        if (event.type === 'init') {
+          planMeta = event.plan;
+          gateMeta = event.gate;
+          issueMeta = event.issues ?? [];
+          if (!state.planResult) applyStrategy(placeholder, planMeta);
+          return;
+        }
+        if (event.type === 'retry') {
+          state.strategyError = null;
+          state.progressText = `视觉策略生成失败，正在自动重试 ${event.attempt}/${event.maxAttempts}…`;
+          updateChrome();
+          render();
+          return;
+        }
+        if (event.type === 'global') {
+          const current = state.strategyDraft ?? placeholder;
+          applyStrategy({ ...current, ...event.strategy, units: current.units ?? [] });
+          return;
+        }
+        if (event.type === 'units') {
+          const current = state.strategyDraft ?? placeholder;
+          const merged = new Map((current.units ?? []).map((unit) => [unit.unitKey, unit]));
+          for (const unit of event.units ?? []) merged.set(unit.unitKey, unit);
+          applyStrategy({ ...current, units: [...merged.values()] });
+          return;
+        }
+        if (event.type === 'done') {
+          planMeta = event.plan ?? planMeta;
+          gateMeta = event.gate ?? gateMeta;
+          issueMeta = event.issues ?? issueMeta;
+          const strategy = event.strategy ?? state.strategyDraft ?? placeholder;
+          state.planResult = {
+            plan: planMeta,
+            strategy,
+            gate: gateMeta,
+            issues: issueMeta,
+            compiled: null,
+            contents: [],
+          };
+          state.strategyDraft = JSON.parse(JSON.stringify(strategy));
+          state.promptContents = [];
+          state.ruleDraft = false;
+          state.promptSelection = {};
+          state.unitParticipation = {};
+          if (planMeta) ensureUnitParticipation(planMeta, { preserve: false });
+          state.unitBatchMode = false;
+          state.compiledStale = false;
+          state.composeLayouts = {};
+          closeComposeEditor();
+          state.generationScope = null;
+          state.tab = 'main';
+          state.step = 3;
+          state.maxStep = Math.max(state.maxStep, 3);
+          render();
+        }
+      },
+    );
     showToast('视觉策略已生成，你可以直接修改或重新生成');
   } catch (error) {
     state.strategyError = error.message;
@@ -2548,6 +2978,8 @@ async function generateStrategy() {
     render();
   } finally {
     state.busy = false;
+    state.strategyLoading = false;
+    state.strategyStartedAt = null;
     state.progressText = '';
     updateChrome();
     render();
@@ -2591,6 +3023,45 @@ function readStrategyForm() {
   return next;
 }
 
+function validateStrategyForPrompts(strategy) {
+  const issues = [];
+  const len = (value) => [...String(value ?? '').trim()].length;
+  const hex = /^#[0-9A-Fa-f]{6}$/;
+  if (!strategy || typeof strategy !== 'object') return ['视觉策略为空，请先生成视觉策略'];
+  if (len(strategy.theme) < 2) issues.push('视觉主题至少 2 个字');
+  if (len(strategy.rationale) < 4) issues.push('“为什么这样定”至少 4 个字');
+  if (!Array.isArray(strategy.mood) || strategy.mood.length < 2) issues.push('氛围词至少 2 个');
+  if (!strategy.background || !hex.test(String(strategy.background.hex ?? ''))) {
+    issues.push('背景色必须是 #RRGGBB');
+  } else if (len(strategy.background.description) < 2) {
+    issues.push('背景材质至少 2 个字');
+  }
+  if (!Array.isArray(strategy.palette) || strategy.palette.length < 3) {
+    issues.push('色板至少 3 个颜色');
+  } else if (!strategy.palette.some((item) => item.role === 'primary') || !strategy.palette.some((item) => item.role === 'neutral')) {
+    issues.push('色板必须包含主色和中性色');
+  }
+  if (len(strategy.light) < 4) issues.push('光线说明至少 4 个字');
+  if (!Array.isArray(strategy.materials) || !strategy.materials.length) issues.push('材质至少 1 条');
+  if (len(strategy.texture) < 2) issues.push('纹理/质感至少 2 个字');
+  if (!Array.isArray(strategy.composition) || !strategy.composition.length) issues.push('构图至少 1 条');
+  if (!Array.isArray(strategy.avoid) || !strategy.avoid.length) issues.push('避免项至少 1 条');
+  if (!Array.isArray(strategy.consistencyRules) || !strategy.consistencyRules.length) issues.push('统一约束至少 1 条');
+  if (!Array.isArray(strategy.units) || !strategy.units.length) {
+    issues.push('图位策略为空，可能还没生成完，请等视觉策略完成后再生成提示词');
+  } else {
+    const keys = strategy.units.map((unit) => unit.unitKey);
+    if (new Set(keys).size !== keys.length) issues.push('图位策略有重复图位');
+    for (const unit of strategy.units) {
+      if (len(unit.sellingPoint) < 1) issues.push(`${unit.unitKey || '图位'} 缺少卖点`);
+      if (len(unit.focus) < 2) issues.push(`${unit.unitKey || '图位'} 的重点至少 2 个字`);
+      if (len(unit.proof) < 2) issues.push(`${unit.unitKey || '图位'} 的证明方式至少 2 个字`);
+      if (len(unit.rationale) < 2) issues.push(`${unit.unitKey || '图位'} 的原因至少 2 个字`);
+    }
+  }
+  return issues;
+}
+
 async function generatePrompts() {
   if (!state.planResult?.strategy) return;
   const unitKeys = participatingUnitKeys();
@@ -2605,15 +3076,34 @@ async function generatePrompts() {
     showToast(error.message || '策略读取失败', true);
     return;
   }
+  const strategyIssues = validateStrategyForPrompts(strategy);
+  if (strategyIssues.length) {
+    state.strategyError = `视觉策略不完整：${strategyIssues.join('；')}`;
+    showToast(state.strategyError, true);
+    render();
+    return;
+  }
   const points = selectedPoints();
   const advance = state.step < 5;
   state.busy = true;
+  state.promptsLoading = true;
   state.progressText = 'AI 正在按策略写每张图的画面内容…';
+  if (advance) {
+    state.step = 5;
+    state.maxStep = Math.max(state.maxStep, 5);
+  }
   updateChrome();
+  render();
   try {
-    const result = await api('/api/prompts', {
-      method: 'POST',
-      body: JSON.stringify({
+    const mergeCompiled = (incoming) => {
+      const current = state.planResult?.compiled;
+      const prompts = new Map((current?.prompts ?? []).map((prompt) => [prompt.unitKey, prompt]));
+      for (const prompt of incoming?.prompts ?? []) prompts.set(prompt.unitKey, prompt);
+      return { ...(current ?? {}), ...(incoming ?? {}), prompts: [...prompts.values()] };
+    };
+    await streamNdjson(
+      '/api/prompts/stream',
+      {
         brief: buildBrief(),
         templateId: state.catalog.template.id,
         selectedSellingPoints: points.map((point) => ({
@@ -2624,40 +3114,64 @@ async function generatePrompts() {
         strategy,
         unitKeys,
         textMode: state.textInImage ? 'baked' : 'overlay',
-      }),
-    });
-    state.planResult = {
-      plan: result.plan,
-      strategy: result.strategy,
-      gate: result.gate,
-      issues: result.issues,
-      compiled: result.compiled,
-      contents: result.contents,
-      suiteId: result.suiteId,
-    };
-    state.textInImage = result.compiled?.prompts?.some((prompt) => prompt.textMode === 'baked') ?? false;
-    state.strategyDraft = JSON.parse(JSON.stringify(result.strategy));
-    state.promptContents = result.contents ?? [];
-    state.ruleDraft = result.strategy.source === 'rule';
-    state.promptSelection = initPromptSelection(result);
-    state.compiledStale = false;
-    state.unitBatchMode = false;
-    state.composeLayouts = {};
-    state.generationScope = null;
-    state.tab = 'main';
-    state.maxStep = Math.max(state.maxStep, 5);
-    showToast(result.strategy.source === 'rule' ? '已生成规则草稿（AI 未参与）' : '提示词已生成，可以逐张查看');
-    if (advance) await goStep(5);
-    else render();
+      },
+      (event) => {
+        if (event.type === 'init') {
+          if (state.planResult) {
+            state.planResult = { ...state.planResult, plan: event.plan, gate: event.gate, issues: event.issues ?? [] };
+          }
+          return;
+        }
+        if (event.type === 'partial') {
+          const contentMap = new Map((state.promptContents ?? []).map((content) => [content.unitKey, content]));
+          for (const content of event.contents ?? []) contentMap.set(content.unitKey, content);
+          state.promptContents = [...contentMap.values()];
+          state.planResult = {
+            ...(state.planResult ?? {}),
+            contents: state.promptContents,
+            compiled: mergeCompiled(event.compiled),
+          };
+          state.promptSelection = initPromptSelection(state.planResult);
+          render();
+          return;
+        }
+        if (event.type === 'done') {
+          state.planResult = {
+            plan: event.plan,
+            strategy: event.strategy,
+            gate: event.gate,
+            issues: event.issues,
+            compiled: event.compiled,
+            contents: event.contents,
+            suiteId: event.suiteId,
+          };
+          state.textInImage = event.compiled?.prompts?.some((prompt) => prompt.textMode === 'baked') ?? false;
+          state.strategyDraft = JSON.parse(JSON.stringify(event.strategy));
+          state.promptContents = event.contents ?? [];
+          state.ruleDraft = event.strategy.source === 'rule';
+          state.promptSelection = initPromptSelection(state.planResult);
+          state.compiledStale = false;
+          state.unitBatchMode = false;
+          state.composeLayouts = {};
+          state.generationScope = null;
+          state.tab = 'main';
+          state.step = 5;
+          state.maxStep = Math.max(state.maxStep, 5);
+          showToast(event.strategy.source === 'rule' ? '已生成规则草稿（AI 未参与）' : '提示词已生成，可以逐张查看');
+          render();
+        }
+      },
+    );
   } catch (error) {
     state.strategyError = error.message;
     showToast(error.message || '提示词生成失败', true);
     render();
   } finally {
     state.busy = false;
+    state.promptsLoading = false;
     state.progressText = '';
     updateChrome();
-    if (!advance) render();
+    render();
   }
 }
 
@@ -2680,58 +3194,6 @@ function setBatchParticipation(kind, value) {
   }
   markPromptsStale();
   render();
-}
-
-async function generateRuleDraft() {
-  const points = selectedPoints();
-  const unitKeys = participatingUnitKeys();
-  state.busy = true;
-  state.progressText = '正在生成规则草稿…';
-  updateChrome();
-  try {
-    const result = await api('/api/rule-draft', {
-      method: 'POST',
-      body: JSON.stringify({
-        brief: buildBrief(),
-        templateId: state.catalog.template.id,
-        selectedSellingPoints: points.map((point) => ({
-          text: point.text,
-          dimensionKey: point.dimensionKey,
-          evidenceIds: point.evidenceIds,
-        })),
-        ...(unitKeys.length ? { unitKeys } : {}),
-        textMode: state.textInImage ? 'baked' : 'overlay',
-      }),
-    });
-    state.planResult = {
-      plan: result.plan,
-      strategy: result.strategy,
-      gate: result.gate,
-      issues: result.issues,
-      compiled: result.compiled,
-      contents: result.contents,
-      suiteId: result.suiteId,
-    };
-    state.strategyDraft = JSON.parse(JSON.stringify(result.strategy));
-    state.promptContents = result.contents ?? [];
-    state.ruleDraft = true;
-    state.strategyError = null;
-    state.promptSelection = initPromptSelection(result);
-    state.compiledStale = false;
-    state.generationScope = null;
-    state.tab = 'main';
-    state.maxStep = Math.max(state.maxStep, 5);
-    await goStep(3);
-    showToast('已生成规则草稿（AI 未参与），仅作临时占位');
-  } catch (error) {
-    showToast(error.message || '规则草稿生成失败', true);
-    render();
-  } finally {
-    state.busy = false;
-    state.progressText = '';
-    updateChrome();
-    render();
-  }
 }
 
 async function rewriteSinglePrompt(unitKey) {
@@ -2886,6 +3348,7 @@ function resetAll() {
   state.unitParticipation = {};
   state.unitBatchMode = false;
   state.textInImage = false;
+  state.hdImages = false;
   state.compiledStale = false;
   state.composeLayouts = {};
   state.generationScope = null;
@@ -3109,8 +3572,19 @@ function renderHistoryMarketing(record) {
   </div>`;
 }
 
+function taskNo(record) {
+  return `#${String(record.id ?? '').slice(0, 8).toUpperCase()}`;
+}
+
 function renderHistoryDetail(record) {
   const images = record.items.filter((item) => item.image);
+  const errors = [...new Set(record.items.map((item) => item.error).filter(Boolean))];
+  const keyHint = errors.some((error) => /API key format|AuthenticationError|401/i.test(String(error)))
+    ? '火山引擎接口返回鉴权失败：请检查「模型与密钥」中的接入方式、Base URL 和 Key 是否匹配。Agent Plan 用 /api/plan/v3 + 专属 Key，标准 API 用 /api/v3 + 普通方舟 Key，Coding Plan 用 /api/coding/v3 + Coding Key，三者不能混用。'
+    : '';
+  const sizeHint = errors.some((error) => /image area must be at least 921600/i.test(String(error)))
+    ? '详情图 3:4 的旧尺寸映射为 768×1024，低于 Seedream 要求的最小面积 921600 像素。已改为 864×1152，重新生成这套图即可成功。'
+    : '';
   const items = record.items
     .map((item) => `<div class="history-item">
       ${item.image
@@ -3121,11 +3595,15 @@ function renderHistoryDetail(record) {
     .join('');
   return `<button class="btn btn-sm history-back" data-action="history-back">← 返回历史</button>
     <div class="history-detail-summary">
+      <div><span>任务编号</span><b title="${esc(record.id)}">${esc(taskNo(record))}</b></div>
       <div><span>状态</span><b>${jobStatusLabel(record.status)}</b></div>
-      <div><span>模型</span><b>${esc(record.provider)}</b></div>
+      <div><span>模型</span><b>${esc(record.model ? `${record.provider} · ${record.model}` : record.provider)}</b></div>
       <div><span>成图</span><b>${images.length} 张</b></div>
       <div><span>时间</span><b>${formatShanghaiDateTime(record.createdAt)}</b></div>
     </div>
+    ${errors.length ? `<div class="notice"><span>!</span><span>失败原因：${errors.map(esc).join('；')}</span></div>` : ''}
+    ${keyHint ? `<div class="notice"><span>i</span><span>${esc(keyHint)}</span></div>` : ''}
+    ${sizeHint ? `<div class="notice"><span>i</span><span>${esc(sizeHint)}</span></div>` : ''}
     ${record.resumeBlocked ? `<p class="context-empty">${esc(record.resumeBlocked)}</p>` : ''}
     <div class="sec-t">营销文案</div>
     ${renderHistoryMarketing(record)}
@@ -3154,6 +3632,7 @@ function renderHistoryList() {
           <span class="history-status ${esc(record.status)}">${jobStatusLabel(record.status)}</span>
         </div>
         <div class="history-sub">
+          <span title="${esc(record.id)}">任务 ${esc(taskNo(record))}</span>
           <span>${esc(record.provider)}</span>
           <span>${images.length} 张成图</span>
           <span>${formatShanghaiDateTime(record.createdAt)}</span>
@@ -3746,6 +4225,7 @@ async function regenerateImage(unitKey, overrides = {}) {
         negativePrompt: overrides.negativePrompt ?? compiled.prompt?.negativePrompt,
         referenceImages: overrides.referenceImages
           ?? state.images.slice(0, 3).map((image) => image.previewUrl ?? image.url),
+        hdImages: hdImagesEnabled(),
       }),
     });
     state.generated[unitKey] = response.image;
@@ -3796,6 +4276,7 @@ async function generateImages() {
         suiteId: state.planResult.suiteId,
         limits: generationLimits(),
         selectedUnitKeys: selectedKeys,
+        hdImages: hdImagesEnabled(),
       }),
     });
     state.generated = {};
@@ -3939,7 +4420,7 @@ async function exportSuite() {
     const blob = await apiBlob('/api/export', {
       method: 'POST',
       body: JSON.stringify({
-        productName: state.product.name || 'listingfoundry',
+        productName: state.product.name || 'ec-listing-foundry',
         files,
         ...(marketing ? { marketing } : {}),
       }),
@@ -3947,7 +4428,7 @@ async function exportSuite() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${state.product.name || 'listingfoundry'}-套图.zip`;
+    a.download = `${state.product.name || 'ec-listing-foundry'}-套图.zip`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -3965,6 +4446,10 @@ async function exportSuite() {
 document.addEventListener('input', (event) => {
   const target = event.target;
   if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement)) return;
+  if (target instanceof HTMLTextAreaElement && target.hasAttribute('data-autogrow')) {
+    target.style.height = 'auto';
+    target.style.height = `${target.scrollHeight + 2}px`;
+  }
 
   if (target.dataset.composeField && state.composeEditor.open) {
     updateComposeBlockField(target, { rerender: false });
@@ -3985,6 +4470,15 @@ document.addEventListener('input', (event) => {
           ? '文案将参与生图；下一步会重新生成带文案的提示词'
           : '已关闭文案入图；下一步会重新生成纯底图提示词',
       );
+      return;
+    }
+    if (field === 'hdImages') {
+      if (!isAutoImageResolution()) return;
+      state.hdImages = target.checked;
+      render();
+      showToast(target.checked
+        ? '已开启高清图片：按「自动」档位分辨率 ×2 输出（最长边 4096）'
+        : '已关闭高清图片，恢复「自动」档位尺寸');
       return;
     }
     if (field === 'usePrice') state.product.usePrice = target.checked;
@@ -4110,6 +4604,10 @@ document.addEventListener('change', async (event) => {
     updateComposeBlockField(target, { rerender: true });
     return;
   }
+  if (target.dataset.networkEnabled !== undefined) {
+    await setNetworkEnabled(target.checked);
+    return;
+  }
   if (target.dataset.unitParticipate !== undefined) {
     state.unitParticipation[target.dataset.unitParticipate] = target.checked;
     markPromptsStale();
@@ -4156,25 +4654,94 @@ document.addEventListener('change', async (event) => {
   if (target.dataset.modelTextProvider !== undefined) {
     const provider = target.value;
     const previousProvider = target.dataset.previousProvider;
+    const profile = modelProviderProfile('text', provider);
+    const label = TEXT_MODEL_PROVIDERS.find(([value]) => value === provider)?.[1] ?? provider;
     const reasoning = document.querySelector('[data-model-text-reasoning]');
     if (reasoning) {
       const previous = reasoning.value;
-      reasoning.innerHTML = settingOptions(reasoningOptions(provider, ''), '');
-      if ([...reasoning.options].some((option) => option.value === previous)) reasoning.value = previous;
+      reasoning.innerHTML = settingOptions(reasoningOptions(provider, profile?.reasoningEffort ?? ''), '');
+      const next = profile?.reasoningEffort
+        || ([...reasoning.options].some((option) => option.value === previous) ? previous : '');
+      reasoning.value = next;
+    }
+    const arkField = document.querySelector('[data-ark-plan-field="text"]');
+    const arkNote = document.querySelector('[data-ark-plan-note="text"]');
+    if (arkField) arkField.hidden = provider !== 'ark';
+    if (arkNote) arkNote.hidden = provider !== 'ark';
+    if (provider === 'none') {
+      applyProviderProfile('text', provider, profile);
+      target.dataset.previousProvider = provider;
+      showToast('已切换为不使用文本模型，保存后生效');
+      return;
+    }
+    if (provider === 'ark') {
+      const planSelect = document.querySelector('[data-model-text-ark-plan]');
+      const plan = profile?.arkPlan ?? planSelect?.value ?? 'standard';
+      if (planSelect) planSelect.value = plan;
+      applyArkPreset('text', plan);
+      if (profile) applyProviderProfile('text', provider, profile);
+      else setModelKeyPlaceholder('text', provider, null);
+      target.dataset.previousProvider = provider;
+      showToast(profile?.hasKey ? `已切换到已配置的${label}，保存后生效` : `${label}还没有配置 API Key，填写后才能使用`);
+      return;
     }
     const nextPreset = TEXT_MODEL_PRESETS[provider];
     const prevPreset = TEXT_MODEL_PRESETS[previousProvider];
     const modelInput = document.querySelector('[data-model-text-model]');
     const baseInput = document.querySelector('[data-model-text-base]');
-    if (nextPreset && modelInput) {
-      modelInput.placeholder = nextPreset.model;
-      if (!modelInput.value || modelInput.value === prevPreset?.model) modelInput.value = nextPreset.model;
-    }
-    if (nextPreset && baseInput) {
-      baseInput.placeholder = nextPreset.base;
-      if (!baseInput.value || baseInput.value === prevPreset?.base) baseInput.value = nextPreset.base;
+    if (profile) {
+      applyProviderProfile('text', provider, profile);
+    } else if (nextPreset) {
+      if (modelInput) {
+        modelInput.placeholder = nextPreset.model;
+        if (!modelInput.value || modelInput.value === prevPreset?.model) modelInput.value = nextPreset.model;
+      }
+      if (baseInput) {
+        baseInput.placeholder = nextPreset.base;
+        if (!baseInput.value || baseInput.value === prevPreset?.base) baseInput.value = nextPreset.base;
+      }
+      setModelKeyPlaceholder('text', provider, null);
     }
     target.dataset.previousProvider = provider;
+    showToast(profile?.hasKey ? `已切换到已配置的${label}，保存后生效` : `${label}还没有配置 API Key，填写后才能使用`);
+    return;
+  }
+  if (target.dataset.modelImageProvider !== undefined) {
+    const provider = target.value;
+    const profile = modelProviderProfile('image', provider);
+    const label = IMAGE_MODEL_PROVIDERS.find(([value]) => value === provider)?.[1] ?? provider;
+    const arkField = document.querySelector('[data-ark-plan-field="image"]');
+    const arkNote = document.querySelector('[data-ark-plan-note="image"]');
+    const resolutionField = document.querySelector('[data-image-resolution-field]');
+    if (arkField) arkField.hidden = provider !== 'ark';
+    if (arkNote) arkNote.hidden = provider !== 'ark';
+    if (resolutionField) resolutionField.hidden = !IMAGE_RESOLUTION_OPTIONS[provider];
+    const resolutionSelect = document.querySelector('[data-model-image-resolution]');
+    if (resolutionSelect) {
+      const options = IMAGE_RESOLUTION_OPTIONS[provider] ?? [['', '自动（由模型决定）']];
+      resolutionSelect.innerHTML = settingOptions(options, profile?.resolution ?? '');
+    }
+    if (provider === 'ark') {
+      const planSelect = document.querySelector('[data-model-image-ark-plan]');
+      const plan = profile?.arkPlan ?? planSelect?.value ?? 'standard';
+      if (planSelect) planSelect.value = plan;
+      applyArkPreset('image', plan);
+      if (profile) applyProviderProfile('image', provider, profile);
+      else setModelKeyPlaceholder('image', provider, null);
+    } else if (profile) {
+      applyProviderProfile('image', provider, profile);
+    } else {
+      setModelKeyPlaceholder('image', provider, null);
+    }
+    showToast(profile?.hasKey ? `已切换到已配置的${label}，保存后生效` : `${label}还没有配置 API Key，填写后才能使用`);
+    return;
+  }
+  if (target.dataset.modelTextArkPlan !== undefined) {
+    applyArkPreset('text', target.value);
+    return;
+  }
+  if (target.dataset.modelImageArkPlan !== undefined) {
+    applyArkPreset('image', target.value);
     return;
   }
   if (target.dataset.field === 'categoryKey') {
@@ -4205,6 +4772,7 @@ document.addEventListener('click', async (event) => {
   const el = event.target instanceof Element ? event.target : null;
   if (!el) return;
 
+  if (!el.closest('#restartDock')) restartDock?.classList.remove('open');
   closeOtherTagMenus(el.closest('[data-tag-editor]'));
 
   const tagToggle = el.closest('[data-action="toggle-tag-menu"]');
@@ -4240,6 +4808,13 @@ document.addEventListener('click', async (event) => {
       openTagMenu(editor);
       editor.querySelector('[data-tag-input]')?.focus();
     }
+    return;
+  }
+
+  // 卖点卡片的紫色维度标签：与勾选框等价，点击即可选中/取消这条卖点。
+  const candidateTag = el.closest('[data-candidate-toggle]');
+  if (candidateTag) {
+    toggleCandidate(candidateTag.dataset.candidateToggle);
     return;
   }
 
@@ -4347,6 +4922,8 @@ document.addEventListener('click', async (event) => {
   if (action === 'reload-network-settings') await loadNetworkConfig(true);
   if (action === 'save-network-settings') await saveNetworkSettingsFromForm();
   if (action === 'test-network') await testNetworkSettings();
+  if (action === 'export-backup') await exportBackupFromSettings();
+  if (action === 'restore-backup') await restoreBackupFromSettings();
   if (action === 'open-data-dir') {
     try {
       await api('/api/system/data-dir/open', { method: 'POST' });
@@ -4397,7 +4974,6 @@ document.addEventListener('click', async (event) => {
     state.unitBatchMode = false;
     render();
   }
-  if (action === 'rule-draft') await generateRuleDraft();
   if (action === 'rewrite-prompt') await rewriteSinglePrompt(target.dataset.key);
   if (action === 'edit-strategy') {
     if (state.planResult?.strategy) {
@@ -4431,7 +5007,14 @@ document.addEventListener('click', async (event) => {
     closeConfirm();
     await openHistoryDrawer();
   }
-  if (action === 'new-product') openNewProductConfirm();
+  if (action === 'toggle-restart-dock') {
+    const open = restartDock?.classList.toggle('open') ?? false;
+    el.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  if (action === 'new-product') {
+    restartDock?.classList.remove('open');
+    openNewProductConfirm();
+  }
   if (action === 'close-confirm') closeConfirm();
   if (action === 'confirm-action') await runConfirmAction();
   if (action === 'history-back') {
@@ -4630,6 +5213,11 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+// 只刷新顶部进度条文字，避免整页重绘；用于“预计剩余 X 秒”倒计时。
+setInterval(() => {
+  if (state.strategyLoading) updateProgress();
+}, 1000);
+
 /**
  * 恢复不含 uploads 的备份后，历史成图会 404。
  * 统一在这里把失效的 /uploads 图片换成占位块，避免整页裂图。
@@ -4665,6 +5253,10 @@ async function boot() {
     setInterval(applyTheme, 60_000);
     render();
     void loadExchangeRate();
+    // 「是否输出高清图片」是否展示取决于生图分辨率档位，先把模型配置取回来；失败时按「自动」处理。
+    void loadModelConfig().then(() => {
+      if (state.step === 4) render();
+    });
 
     const params = new URLSearchParams(window.location.search);
     if (params.get('demo') === '1') {

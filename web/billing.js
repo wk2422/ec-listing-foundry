@@ -11,6 +11,16 @@ const STATUS_LABEL = {
   running: '生成中',
 };
 
+const PLAN_LABEL = {
+  standard: '标准 API',
+  coding: 'Coding Plan',
+  agent: 'Agent Plan',
+};
+
+function planText(entry) {
+  return PLAN_LABEL[entry.plan] ?? PLAN_LABEL.standard;
+}
+
 function esc(value) {
   return String(value ?? '')
     .replaceAll('&', '&amp;')
@@ -47,21 +57,33 @@ function dateTime(value) {
 }
 
 function providerText(entry) {
+  if (entry.plan === 'agent' || entry.plan === 'coding') return entry.provider;
   if (entry.provider === 'task') return '65535.space';
-  if (entry.provider === 'mock') return 'Mock · 不计费';
-  return `${entry.provider} · 保守价 ×${entry.multiplier}`;
+  return entry.multiplier > 1
+    ? `${entry.provider} · 保守价 ×${entry.multiplier}`
+    : entry.provider;
 }
 
 function renderSummary(summary) {
   const stat = (label, value, className = '') => `<div class="billing-stat ${className}">
     <span>${label}</span><b>${value}</b>
   </div>`;
-  summaryEl.innerHTML = [
+  const stats = [
     stat('任务数', `${summary.jobCount} 个`),
     stat('文本模型', cny(summary.textCny)),
     stat('图片模型', cny(summary.imageCny)),
     stat('总费用', cny(summary.totalCny), 'total'),
-  ].join('');
+  ];
+  if (Number(summary.estimatedCny) > 0) {
+    stats.push(stat('含套餐参考', cny(summary.estimatedCny), 'muted'));
+  }
+  summaryEl.innerHTML = stats.join('');
+}
+
+function planBadge(entry) {
+  const label = planText(entry);
+  const cls = entry.plan && entry.plan !== 'standard' ? `plan-badge is-${esc(entry.plan)}` : 'plan-badge';
+  return `<span class="${cls}">${esc(label)}</span>`;
 }
 
 function renderTextRows(job) {
@@ -69,11 +91,11 @@ function renderTextRows(job) {
   const rows = job.text.entries
     .map(
       (entry) => `<tr>
-        <td class="model"><b>${esc(entry.model)}</b><span>${esc(entry.provider)}</span></td>
+        <td class="model"><b>${esc(entry.model)}</b><span>${esc(entry.provider)}${entry.afp ? ` · ${entry.afp.toFixed(2)} AFP` : ''}</span>${planBadge(entry)}</td>
         <td class="num">${tokens(entry.promptTokens)}</td>
         <td class="num">${tokens(entry.completionTokens)}</td>
         <td>${esc(entry.unitPrice)}${entry.note ? ` <span class="bill-warn">· ${esc(entry.note)}</span>` : ''}</td>
-        <td class="num">${entry.priced ? cny(entry.costCny) : '—'}</td>
+        <td class="num">${entry.priced ? cny(entry.costCny) : '—'}${entry.estimated ? ' <span class="bill-warn">参考</span>' : ''}</td>
       </tr>`,
     )
     .join('');
@@ -83,16 +105,23 @@ function renderTextRows(job) {
   </table>`;
 }
 
+const IMAGE_MODE_LABEL = {
+  call: '按次',
+  token: '按量',
+  unit: '按张',
+  afp: 'AFP',
+};
+
 function renderImageRows(job) {
   if (!job.images.entries.length) return '';
   const rows = job.images.entries
     .map(
       (entry) => `<tr>
-        <td class="model"><b>${esc(entry.model)}</b><span>${esc(providerText(entry))}</span></td>
+        <td class="model"><b>${esc(entry.model)}</b><span>${esc(providerText(entry))}${entry.afp ? ` · ${entry.afp.toFixed(2)} AFP` : ''}</span>${planBadge(entry)}</td>
         <td class="num">${entry.count}</td>
-        <td>${entry.mode === 'token' ? '按量' : '按次'}</td>
-        <td>${esc(entry.unitPrice)}${entry.missingUsage ? ` <span class="bill-warn">· ${entry.missingUsage} 张未返回用量</span>` : ''}</td>
-        <td class="num">${entry.priced ? cny(entry.costCny) : '—'}</td>
+        <td>${esc(IMAGE_MODE_LABEL[entry.mode] ?? '按次')}</td>
+        <td>${esc(entry.unitPrice)}${entry.missingUsage ? ` <span class="bill-warn">· ${entry.missingUsage} 张未返回用量</span>` : ''}${entry.missingPixels ? ` <span class="bill-warn">· ${entry.missingPixels} 张缺少输出尺寸</span>` : ''}</td>
+        <td class="num">${entry.priced ? cny(entry.costCny) : '—'}${entry.estimated ? ' <span class="bill-warn">参考</span>' : ''}</td>
       </tr>`,
     )
     .join('');
