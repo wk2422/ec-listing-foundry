@@ -49,7 +49,7 @@ function imageMeta(
 }
 
 /** 把 2048x2048 解析成像素数；非法尺寸返回 0，账单会标为未计价。 */
-function parseSizePixels(size: string): number {
+export function parseSizePixels(size: string): number {
   const match = /^(\d+)x(\d+)$/i.exec(String(size ?? '').trim());
   if (!match) return 0;
   const width = Number(match[1]);
@@ -74,6 +74,7 @@ export function createOpenAICompatibleImageProvider(
   return {
     id,
     model: config.model,
+    supportsReferenceImages: Boolean(config.supportsReferenceImages),
     async generate(request: ImageGenerateRequest): Promise<ImageGenerateResult> {
       const size = request.hdImages
         ? config.hdSizeFor?.(request.ratio) ?? config.sizeFor(request.ratio)

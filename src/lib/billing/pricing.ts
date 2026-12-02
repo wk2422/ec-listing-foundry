@@ -51,6 +51,10 @@ export interface TextPrice {
   inputPerM: number;
   outputPerM: number;
   currency: 'USD' | 'CNY';
+  /** 命中上下文缓存的输入单价；未声明时按普通输入价。 */
+  cachedInputPerM?: number;
+  /** 分时段计价：空闲时段的整套单价（DeepSeek 官方为空闲=高峰的一半）。 */
+  offPeak?: { inputPerM: number; outputPerM: number; cachedInputPerM?: number };
   note?: string;
 }
 
@@ -116,23 +120,51 @@ const TEXT_PRICES: Record<string, TextPrice> = {
     currency: 'USD',
     note: '第三方公开参考价',
   },
+  // DeepSeek 官方人民币价：高峰/空闲按时段切换，缓存命中单独计价。
+  'deepseek-flash': {
+    inputPerM: 2,
+    outputPerM: 8,
+    cachedInputPerM: 0.04,
+    currency: 'CNY',
+    offPeak: { inputPerM: 1, outputPerM: 4, cachedInputPerM: 0.02 },
+    note: '官方价：高峰输入 ¥2 / 缓存 ¥0.04 / 输出 ¥8 每 1M；空闲半价（节假日按空闲）',
+  },
+  'deepseek-v4-pro': {
+    inputPerM: 9,
+    outputPerM: 27,
+    cachedInputPerM: 0.3,
+    currency: 'CNY',
+    offPeak: { inputPerM: 4.5, outputPerM: 13.5, cachedInputPerM: 0.15 },
+    note: '官方价：高峰输入 ¥9 / 缓存 ¥0.3 / 输出 ¥27 每 1M；空闲半价（节假日按空闲）',
+  },
+  // 旧模型名已被官方新模型接管，仍按 Flash 价计费；保留旧记录可计价。
+  'deepseek-v4-flash': {
+    inputPerM: 2,
+    outputPerM: 8,
+    cachedInputPerM: 0.04,
+    currency: 'CNY',
+    offPeak: { inputPerM: 1, outputPerM: 4, cachedInputPerM: 0.02 },
+    note: '旧模型名，由 DeepSeek-V4.1-Flash 提供服务并按 Flash 价计费',
+  },
+  'deepseek-v4.1-flash': {
+    inputPerM: 2,
+    outputPerM: 8,
+    cachedInputPerM: 0.04,
+    currency: 'CNY',
+    offPeak: { inputPerM: 1, outputPerM: 4, cachedInputPerM: 0.02 },
+    note: '旧模型名，按官方 Flash 价计费',
+  },
   'deepseek-chat': {
     inputPerM: 2,
     outputPerM: 3,
     currency: 'CNY',
-    note: '官方人民币价',
+    note: '旧版模型历史价（当前官方价目表已下线）',
   },
   'deepseek-reasoner': {
     inputPerM: 2,
     outputPerM: 3,
     currency: 'CNY',
-    note: '官方人民币价',
-  },
-  'deepseek-v4.1-flash': {
-    inputPerM: 0.3,
-    outputPerM: 1.2,
-    currency: 'USD',
-    note: '官方美元价',
+    note: '旧版模型历史价（当前官方价目表已下线）',
   },
   'gpt-4o-mini': { inputPerM: 0.15, outputPerM: 0.6, currency: 'USD' },
   'gpt-4o': { inputPerM: 2.5, outputPerM: 10, currency: 'USD' },
@@ -265,6 +297,19 @@ const IMAGE_PRICES: Record<string, ImagePrice> = {
   },
   'gemini-3-pro-image': { mode: 'call', usdPerCall: 0.18 },
   'gemini-3.1-flash-image': { mode: 'call', usdPerCall: 0.15 },
+  // 商汤 SenseNova U1.5 Lite：公测期每 5 小时 1500 次免费请求，官方未公布单价，按 0 元统计。
+  'sensenova-u1.5-lite': {
+    mode: 'call',
+    currency: 'CNY',
+    usdPerCall: 0,
+    note: '官方公测免费（每 5 小时 1500 次），暂无公开单价；按 ¥0 统计',
+  },
+  'sensenova-u1.6-lite': {
+    mode: 'call',
+    currency: 'CNY',
+    usdPerCall: 0,
+    note: '官方公测免费，暂无公开单价；按 ¥0 统计',
+  },
   // 火山方舟 Seedream 标准 API：按张计费，人民币官方价。
   'doubao-seedream-5-5': {
     mode: 'unit',
@@ -393,7 +438,15 @@ function formatPixels(value: number): string {
 
 export function formatTextPrice(price: TextPrice, rate = DEFAULT_USD_TO_CNY): string {
   const convert = price.currency === 'USD' ? rate : 1;
-  return `输入 ${formatCny(price.inputPerM * convert)}/1M · 输出 ${formatCny(price.outputPerM * convert)}/1M`;
+  const parts = [
+    `输入 ${formatCny(price.inputPerM * convert)}/1M`,
+    `输出 ${formatCny(price.outputPerM * convert)}/1M`,
+  ];
+  if (price.cachedInputPerM !== undefined) {
+    parts.push(`缓存命中 ${formatCny(price.cachedInputPerM * convert)}/1M`);
+  }
+  if (price.offPeak) parts.push('空闲时段半价');
+  return parts.join(' · ');
 }
 
 export function formatTextAfpPrice(price: TextAfpPrice): string {

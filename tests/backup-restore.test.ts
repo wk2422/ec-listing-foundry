@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, test } from 'node:test';
@@ -11,6 +11,15 @@ import {
   readRestoreMarker,
   restoreBackup,
 } from '../src/lib/backup/restore.js';
+import {
+  getPublicModelConfig,
+  getRuntimeModelEnv,
+  resetModelConfig,
+  resetModelConfigCache,
+  saveModelConfig,
+} from '../src/lib/config/model-config.js';
+import { saveNetworkConfig } from '../src/lib/config/network-config.js';
+import { resetSecureStore } from '../src/lib/config/secure-store.js';
 import { countAppConfigs } from '../src/lib/db/backup.js';
 import { closeDatabase, getDb, openDatabase } from '../src/lib/db/driver.js';
 import { migrate } from '../src/lib/db/migrate.js';
@@ -25,14 +34,24 @@ function tempDir(prefix = 'lf-restore-'): string {
   return dir;
 }
 
-function setupDataRoot(): string {
+async function setupDataRoot(): Promise<string> {
+  process.env.ECOM_CONFIG_SECRET = 'test-secret';
   const dir = tempDir();
   configureRuntime({ dataRoot: dir, assetsRoot: ASSETS });
   openDatabase(path.join(dir, 'db', 'listingfoundry.db'));
   migrate(getDb(), path.resolve('data', 'db', 'migrations'), path.join(dir, 'backups'));
-  getDb()
-    .prepare('INSERT INTO app_configs (key, valueEncrypted, updatedAt) VALUES (?, ?, ?)')
-    .run('model-config', 'v1:secret', new Date().toISOString());
+  await saveModelConfig({
+    text: { provider: 'deepseek', baseUrl: '', model: '', apiKey: 'sk-restore-secret', reasoningEffort: 'high' },
+    image: { provider: 'sensenova', baseUrl: '', model: '', apiKey: 'img-restore-secret', resolution: '' },
+  }, {});
+  await saveNetworkConfig({
+    enabled: true,
+    mode: 'manual',
+    host: '127.0.0.1',
+    port: 7890,
+    username: 'proxy-user',
+    password: 'proxy-password',
+  }, {});
 
   mkdirSync(path.join(dir, 'uploads'), { recursive: true });
   writeFileSync(path.join(dir, 'uploads', 'a.png'), 'png');
@@ -40,41 +59,48 @@ function setupDataRoot(): string {
   writeFileSync(path.join(dir, 'jobs', 'job-1.json'), '{"id":"job-1"}');
   mkdirSync(path.join(dir, 'billing'), { recursive: true });
   writeFileSync(path.join(dir, 'billing', 'usage.json'), '[]');
+  mkdirSync(path.join(dir, 'metrics'), { recursive: true });
+  writeFileSync(path.join(dir, 'metrics', 'timing.json'), '{"strategy":1}');
   mkdirSync(path.join(dir, 'config'), { recursive: true });
-  writeFileSync(path.join(dir, 'config', 'models.enc'), 'v1:secret');
+  writeFileSync(path.join(dir, 'config', 'old.txt'), 'old-config');
   return dir;
 }
 
-async function makeBackup(dataRoot: string): Promise<{ dataRoot: string; backupDir: string }> {
+async function makeBackup(): Promise<{ backupFile: string }> {
   const parent = tempDir('lf-restore-out-');
   const result = await createBackup({
     paths: getRuntimePaths(),
-    targetParent: parent,
+    targetFile: path.join(parent, 'backup.lfbak'),
     appVersion: '0.1.0',
     platform: 'linux-x64',
     now: new Date('2026-12-01T12:00:00Z'),
   });
-  return { dataRoot, backupDir: result.dir };
+  return { backupFile: result.file };
 }
 
 afterEach(() => {
   closeDatabase();
+  delete process.env.ECOM_CONFIG_SECRET;
+  resetSecureStore();
+  resetModelConfigCache();
   resetRuntimePaths();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-test('恢复备份替换 DB、保留旧目录改名、写首启标记', async () => {
-  const dataRoot = setupDataRoot();
+test('整库恢复替换数据库、任务、上传图与配置，并保留恢复前快照', async () => {
+  const dataRoot = await setupDataRoot();
   const paths = getRuntimePaths();
-  const { backupDir } = await makeBackup(dataRoot);
+  const { backupFile } = await makeBackup();
 
-  // 备份之后用户继续使用：新增任务、改配置
+  // 备份之后继续使用：新增任务/上传图，并清空模型配置
   writeFileSync(path.join(dataRoot, 'jobs', 'job-2.json'), '{"id":"job-2"}');
-  writeFileSync(path.join(dataRoot, 'config', 'network.enc'), 'v1:new');
+  writeFileSync(path.join(dataRoot, 'uploads', 'b.png'), 'png2');
+  await resetModelConfig({});
+  await saveNetworkConfig({ enabled: false, mode: 'direct' }, {});
   closeDatabase();
 
   const result = await restoreBackup({
-    backupDir,
+    backupFile,
     paths,
     now: new Date('2026-12-02T00:00:00Z'),
   });
@@ -83,66 +109,75 @@ test('恢复备份替换 DB、保留旧目录改名、写首启标记', async ()
   assert.ok(statSync(result.preRestoreDb).size > 0);
   assert.ok(existsSync(result.markerFile));
   // 恢复前的当前库快照仍保留配置
-  assert.equal(countAppConfigs(result.preRestoreDb), 1);
+  assert.ok(countAppConfigs(result.preRestoreDb) >= 1);
 
   const marker = await readRestoreMarker(dataRoot);
-  assert.equal(marker?.version, 1);
-  assert.equal(marker?.configStripped, true);
-  assert.equal(marker?.uploadsIncluded, false);
+  assert.equal(marker?.version, 2);
+  assert.equal(marker?.configIncluded, true);
+  assert.equal(marker?.uploadsIncluded, true);
   assert.equal(marker?.schemaVersion, '0001_init_sqlite.sql');
-  assert.match(marker?.notes ?? '', /重新配置/);
+  assert.match(marker?.notes ?? '', /模型/);
 
   // jobs 回到备份时内容；恢复前的 job-2 在改名保留的旧目录里
   assert.deepEqual(readdirSync(path.join(dataRoot, 'jobs')), ['job-1.json']);
   const asideJobs = readdirSync(dataRoot).find((name) => name.startsWith('jobs.pre-restore-'));
   assert.ok(asideJobs && existsSync(path.join(dataRoot, asideJobs, 'job-2.json')));
 
-  // config 不随备份恢复：新目录为空，旧目录保留
-  assert.deepEqual(readdirSync(path.join(dataRoot, 'config')), []);
-  const asideConfig = readdirSync(dataRoot).find((name) => name.startsWith('config.pre-restore-'));
-  assert.ok(asideConfig && existsSync(path.join(dataRoot, asideConfig, 'network.enc')));
-
-  // 备份库 app_configs 已清空
-  assert.equal(countAppConfigs(paths.dbFile), 0);
-  // uploads 不参与恢复，仍保留
+  // uploads 同样整体恢复
   assert.deepEqual(readdirSync(path.join(dataRoot, 'uploads')), ['a.png']);
+  const asideUploads = readdirSync(dataRoot).find((name) => name.startsWith('uploads.pre-restore-'));
+  assert.ok(asideUploads && existsSync(path.join(dataRoot, asideUploads, 'b.png')));
+
+  // 配置从备份重建：模型/网络.enc 存在
+  assert.ok(existsSync(path.join(dataRoot, 'config', 'models.enc')));
+  assert.ok(existsSync(path.join(dataRoot, 'config', 'network.enc')));
+  const asideConfig = readdirSync(dataRoot).find((name) => name.startsWith('config.pre-restore-'));
+  assert.ok(asideConfig);
+
+  // 备份库 app_configs 已清空，配置由本地加密快照承接
+  assert.equal(countAppConfigs(paths.dbFile), 0);
+
+  resetModelConfigCache();
+  resetSecureStore();
+  const config = await getPublicModelConfig({});
+  assert.equal(config.text.hasKey, true);
+  assert.equal(config.image.hasKey, true);
+  const env = await getRuntimeModelEnv({});
+  assert.equal(env.LLM_DEEPSEEK_API_KEY, 'sk-restore-secret');
+  assert.equal(env.IMAGE_SENSENOVA_API_KEY, 'img-restore-secret');
+  assert.match(env.ECOM_LLM_PROXY ?? '', /127\.0\.0\.1:7890/);
 
   await clearRestoreMarker(dataRoot);
   assert.equal(await readRestoreMarker(dataRoot), null);
 });
 
-test('备份校验失败时不做任何修改', async () => {
-  const dataRoot = setupDataRoot();
-  const { backupDir } = await makeBackup(dataRoot);
+test('备份签名被篡改时拒绝恢复，且不修改当前数据', async () => {
+  const dataRoot = await setupDataRoot();
+  const { backupFile } = await makeBackup();
   closeDatabase();
 
-  const backupDb = path.join(backupDir, 'db', 'listingfoundry.db');
-  writeFileSync(backupDb, Buffer.concat([readFileSync(backupDb), Buffer.from('tamper')]));
+  const bytes = readFileSync(backupFile);
+  bytes[bytes.length - 1] = (bytes[bytes.length - 1] ?? 0) ^ 0xff;
+  writeFileSync(backupFile, bytes);
 
   await assert.rejects(
-    () => restoreBackup({ backupDir, paths: getRuntimePaths() }),
-    (error: unknown) => error instanceof RestoreError && error.issues.some((issue) => issue.includes('sha256')),
+    () => restoreBackup({ backupFile, paths: getRuntimePaths() }),
+    (error: unknown) => error instanceof RestoreError && error.issues.some((issue) => /签名校验失败/.test(issue)),
   );
   assert.ok(existsSync(path.join(dataRoot, 'jobs', 'job-1.json')));
-  assert.ok(existsSync(path.join(dataRoot, 'config', 'models.enc')));
+  assert.ok(existsSync(path.join(dataRoot, 'uploads', 'a.png')));
   assert.ok(!existsSync(path.join(dataRoot, '.restore-pending.json')));
   assert.ok(!readdirSync(dataRoot).some((name) => name.includes('pre-restore')));
 });
 
 test('备份 schemaVersion 高于当前应用时拒绝恢复', async () => {
-  const dataRoot = setupDataRoot();
-  const { backupDir } = await makeBackup(dataRoot);
+  await setupDataRoot();
+  const { backupFile } = await makeBackup();
   closeDatabase();
 
-  const metaFile = path.join(backupDir, 'backup-meta.json');
-  const meta = JSON.parse(readFileSync(metaFile, 'utf8')) as { schemaVersion: string };
-  meta.schemaVersion = '9999_future.sql';
-  writeFileSync(metaFile, JSON.stringify(meta, null, 2));
-
+  // 通过当前版本参数模拟“未来版本备份”
   await assert.rejects(
-    () => restoreBackup({ backupDir, paths: getRuntimePaths() }),
+    () => restoreBackup({ backupFile, paths: getRuntimePaths(), currentSchemaVersion: '0000_init.sql' }),
     (error: unknown) => error instanceof RestoreError && error.issues.some((issue) => issue.includes('高于当前应用')),
   );
-  assert.ok(existsSync(path.join(dataRoot, 'jobs', 'job-1.json')));
-  assert.ok(!existsSync(path.join(dataRoot, '.restore-pending.json')));
 });

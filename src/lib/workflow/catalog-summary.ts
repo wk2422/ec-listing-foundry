@@ -1,7 +1,10 @@
 import type { Catalog } from '../data/catalog.js';
 import type { DimensionDef } from '../data/schemas.js';
+import { APP_VERSION } from '../version.js';
 
 export interface CatalogSummary {
+  /** 应用（系统）版本号，与 package.json 保持一致。 */
+  appVersion: string;
   manifestVersion: string;
   generatedAt: string;
   template: {
@@ -21,6 +24,7 @@ export interface CatalogSummary {
     key: string;
     name: string;
     version: string;
+    status: string;
     mainImages: {
       minCount: number;
       maxCount: number;
@@ -28,10 +32,13 @@ export interface CatalogSummary {
       minSize: number;
       whiteBgIndex?: number;
       whiteBgRequired: boolean;
+      productFill?: [number, number];
       textAllowedOnMain: boolean;
       textAllowedOnFirst: boolean;
+      preferredSlotOrder?: string[];
+      allowedOptionalSlots?: string[];
     };
-    detail: { width: number; ratio: string[]; maxModules: number };
+    detail: { width: number; ratio: string[]; maxModules: number; longImage: boolean };
     copy: { headlineMax: number; subheadMax: number; bulletMax: number; bannedWords: string[] };
     notes: string[];
   }>;
@@ -46,6 +53,7 @@ export function summarizeCatalog(catalog: Catalog): CatalogSummary {
   const { template } = templateEntry;
 
   return {
+    appVersion: APP_VERSION,
     manifestVersion: catalog.manifest.version,
     generatedAt: catalog.manifest.generatedAt,
     template: {
@@ -68,6 +76,7 @@ export function summarizeCatalog(catalog: Catalog): CatalogSummary {
         key: rule.key,
         name: rule.name,
         version: rule.version,
+        status: rule.status,
         mainImages: {
           minCount: rule.mainImages.minCount,
           maxCount: rule.mainImages.maxCount,
@@ -75,13 +84,21 @@ export function summarizeCatalog(catalog: Catalog): CatalogSummary {
           minSize: rule.mainImages.minSize,
           ...(rule.mainImages.whiteBgIndex === undefined ? {} : { whiteBgIndex: rule.mainImages.whiteBgIndex }),
           whiteBgRequired: rule.mainImages.whiteBgRequired,
+          ...(rule.mainImages.productFill === undefined ? {} : { productFill: rule.mainImages.productFill }),
           textAllowedOnMain: rule.mainImages.textAllowedOnMain,
           textAllowedOnFirst: rule.mainImages.textAllowedOnFirst,
+          ...(rule.mainImages.preferredSlotOrder === undefined
+            ? {}
+            : { preferredSlotOrder: rule.mainImages.preferredSlotOrder }),
+          ...(rule.mainImages.allowedOptionalSlots === undefined
+            ? {}
+            : { allowedOptionalSlots: rule.mainImages.allowedOptionalSlots }),
         },
         detail: {
           width: rule.detail.width,
           ratio: rule.detail.ratio,
           maxModules: rule.detail.maxModules,
+          longImage: rule.detail.longImage,
         },
         copy: {
           headlineMax: rule.copy.headlineMax,

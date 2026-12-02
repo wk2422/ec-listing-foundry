@@ -37,6 +37,18 @@ function defaultFetch(): FetchLike {
   return globalThis.fetch as unknown as FetchLike;
 }
 
+/** 任务式中转站默认走 /v1；用户只填域名时补齐，已有路径（如 /api）保持不变。 */
+function normalizeTaskBaseUrl(value: string): string {
+  const trimmed = value.replace(/\/+$/, '');
+  try {
+    const url = new URL(trimmed);
+    if (url.pathname === '/' || url.pathname === '') return `${url.origin}/v1`;
+  } catch {
+    // 非法 URL 交给后续请求报错
+  }
+  return trimmed;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -60,7 +72,7 @@ export function createTaskImageClient(config: TaskImageConfig): ImageProvider {
   if (!config.apiKey) throw new Error('task 缺少 API Key');
 
   const fetchImpl: FetchLike = config.fetchImpl ?? (config.proxy ? createProxyFetch(config.proxy) : defaultFetch());
-  const baseUrl = config.baseUrl.replace(/\/+$/, '');
+  const baseUrl = normalizeTaskBaseUrl(config.baseUrl);
   const origin = new URL(baseUrl).origin;
   const tasksUrl = `${baseUrl}/tasks`;
   const pollIntervalMs = config.pollIntervalMs ?? 1500;
@@ -70,6 +82,7 @@ export function createTaskImageClient(config: TaskImageConfig): ImageProvider {
   return {
     id: 'task',
     model: config.model,
+    supportsReferenceImages: true,
     async generate(request: ImageGenerateRequest): Promise<ImageGenerateResult> {
       const imageUrls = (request.referenceImages ?? [])
         .filter((url) => typeof url === 'string' && (url.startsWith('data:image/') || /^https?:\/\//.test(url)))

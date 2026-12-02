@@ -5,7 +5,7 @@ import { loadCatalog } from '../src/lib/data/catalog.js';
 import { describeProduct } from '../src/lib/llm/describe.js';
 import { generateCopyCreative } from '../src/lib/llm/copy.js';
 import { safeParseObject } from '../src/lib/llm/json.js';
-import { createDeepSeekLlmProvider } from '../src/lib/llm/deepseek.js';
+import { createDeepSeekLlmProvider, deepSeekRatePeriod } from '../src/lib/llm/deepseek.js';
 import { createOpenAICompatibleChatProvider } from '../src/lib/llm/http.js';
 import { generateMarketingCreative } from '../src/lib/llm/marketing.js';
 import { resolveLlmProvider } from '../src/lib/llm/router.js';
@@ -35,11 +35,11 @@ test('按密钥优先级选择提供方', () => {
   assert.equal(resolveLlmProvider({ ECOM_LLM_PROVIDER: 'sensenova', SENSENOVA_API_KEY: 'k' })?.id, 'sensenova');
 });
 
-test('DeepSeek 官方 API 不发送 reasoning_effort', async () => {
-  const bodies: string[] = [];
+test('DeepSeek 按官方端点与当前模型调用，并按配置发送 reasoning_effort', async () => {
+  const calls: Array<{ url: string; body: string }> = [];
   const original = globalThis.fetch;
-  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-    bodies.push(String(init?.body ?? ''));
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    calls.push({ url, body: String(init?.body ?? '') });
     return {
       ok: true,
       status: 200,
@@ -48,14 +48,71 @@ test('DeepSeek 官方 API 不发送 reasoning_effort', async () => {
     } as unknown as Response;
   }) as typeof fetch;
   try {
-    const provider = createDeepSeekLlmProvider({ LLM_DEEPSEEK_API_KEY: 'k', LLM_REASONING_EFFORT: 'none' });
-    assert.equal(provider.id, 'deepseek');
-    await provider.chat({ messages: [{ role: 'user', content: 'hi' }] });
+    const configured = createDeepSeekLlmProvider({
+      LLM_DEEPSEEK_API_KEY: 'k',
+      LLM_REASONING_EFFORT: 'high',
+    });
+    assert.equal(configured.id, 'deepseek');
+    assert.equal(configured.model, 'deepseek-flash');
+    await configured.chat({ messages: [{ role: 'user', content: 'hi' }] });
+
+    const followModel = createDeepSeekLlmProvider({ LLM_DEEPSEEK_API_KEY: 'k' });
+    await followModel.chat({ messages: [{ role: 'user', content: 'hi' }] });
   } finally {
     globalThis.fetch = original;
   }
-  assert.equal(bodies.length, 1);
-  assert.equal(bodies[0]!.includes('reasoning_effort'), false);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]!.url, 'https://api.deepseek.com/chat/completions');
+  assert.equal(JSON.parse(calls[0]!.body).reasoning_effort, 'high');
+  assert.equal(JSON.parse(calls[0]!.body).model, 'deepseek-flash');
+  assert.equal('reasoning_effort' in JSON.parse(calls[1]!.body), false);
+});
+
+test('DeepSeek 归一化缓存命中、推理 token 与计价时段', async () => {
+  const fakeFetch = async () => ({
+    ok: true,
+    status: 200,
+    text: async () => '',
+    json: async () => ({
+      choices: [{ message: { content: 'ok' } }],
+      usage: {
+        prompt_tokens: 100,
+        completion_tokens: 20,
+        total_tokens: 120,
+        prompt_tokens_details: { cached_tokens: 60 },
+        completion_tokens_details: { reasoning_tokens: 8 },
+      },
+    }),
+    arrayBuffer: async () => new ArrayBuffer(0),
+    headers: { get: () => 'application/json' },
+  });
+  const original = globalThis.fetch;
+  globalThis.fetch = fakeFetch as unknown as typeof fetch;
+  try {
+    const provider = createDeepSeekLlmProvider({
+      LLM_DEEPSEEK_API_KEY: 'k',
+      LLM_DEEPSEEK_RATE_PERIOD: 'offpeak',
+    });
+    const result = await provider.chat({ messages: [{ role: 'user', content: 'hi' }] });
+    assert.deepEqual(result.usage, {
+      promptTokens: 100,
+      completionTokens: 20,
+      totalTokens: 120,
+      cachedPromptTokens: 60,
+      reasoningTokens: 8,
+      ratePeriod: 'offpeak',
+    });
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('DeepSeek 高峰/空闲时段按北京时间工作日判断', () => {
+  assert.equal(deepSeekRatePeriod(new Date('2026-12-02T01:00:00Z')), 'peak'); // 北京 09:00 周三
+  assert.equal(deepSeekRatePeriod(new Date('2026-12-02T02:00:00Z')), 'peak'); // 北京 10:00 周三
+  assert.equal(deepSeekRatePeriod(new Date('2026-12-02T04:00:00Z')), 'offpeak'); // 北京 12:00 午休
+  assert.equal(deepSeekRatePeriod(new Date('2026-12-02T06:00:00Z')), 'peak'); // 北京 14:00 周三
+  assert.equal(deepSeekRatePeriod(new Date('2026-12-05T02:00:00Z')), 'offpeak'); // 北京 10:00 周六
 });
 
 test('chat 客户端按协议构造请求并解析 JSON 结果', async () => {

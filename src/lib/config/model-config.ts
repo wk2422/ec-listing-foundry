@@ -1,9 +1,11 @@
+import { rm } from 'node:fs/promises';
+
 import { z } from 'zod';
 
 import type { ImageProvider } from '../ai/types.js';
 import { resolveImageProvider } from '../ai/router.js';
 import { withTextUsageMeter } from '../billing/usage.js';
-import { readAppConfigSync, writeAppConfigSync } from '../db/app-config.js';
+import { deleteAppConfigSync, readAppConfigSync, writeAppConfigSync } from '../db/app-config.js';
 import { isDbAvailable } from '../db/driver.js';
 import type { LlmProvider } from '../llm/types.js';
 import { resolveLlmProvider } from '../llm/router.js';
@@ -50,7 +52,7 @@ const TextModelInputSchema = z.object({
   baseUrl: z.string().max(500).default(''),
   model: z.string().max(200).default(''),
   apiKey: z.string().max(3000).optional().default(''),
-  reasoningEffort: z.enum(['none', 'low', 'medium', 'high', '']).optional().default('none'),
+  reasoningEffort: z.enum(['none', 'low', 'medium', 'high', 'max', '']).optional().default('none'),
 });
 
 const ImageModelInputSchema = z.object({
@@ -69,7 +71,44 @@ export const SaveModelConfigSchema = z.object({
 
 export type SaveModelConfigInput = z.infer<typeof SaveModelConfigSchema>;
 
-interface StoredTextConfig {
+/** 整库备份恢复时的严格校验，避免任意 JSON 被直接写入配置存储。 */
+const StoredTextConfigSchema = z.object({
+  provider: z.enum(['deepseek', 'sensenova', 'openai', 'proxy', 'ark', 'none']),
+  arkPlan: z.enum(['standard', 'coding', 'agent']),
+  baseUrl: z.string().max(500),
+  model: z.string().max(200),
+  reasoningEffort: z.string().max(20),
+  apiKey: z.string().max(3000).optional(),
+}).strict();
+
+const StoredImageConfigSchema = z.object({
+  provider: z.enum(['task', 'proxy', 'openai', 'ark', 'sensenova']),
+  arkPlan: z.enum(['standard', 'coding', 'agent']),
+  baseUrl: z.string().max(500),
+  model: z.string().max(200),
+  resolution: z.string().max(30),
+  apiKey: z.string().max(3000).optional(),
+}).strict();
+
+const StoredProviderProfileSchema = z.object({
+  provider: z.string().max(40),
+  arkPlan: z.enum(['standard', 'coding', 'agent']),
+  baseUrl: z.string().max(500),
+  model: z.string().max(200),
+  apiKey: z.string().max(3000).optional(),
+  reasoningEffort: z.string().max(20).optional(),
+  resolution: z.string().max(30).optional(),
+}).strict();
+
+const StoredModelConfigSchema = z.object({
+  text: StoredTextConfigSchema,
+  image: StoredImageConfigSchema,
+  textProfiles: z.record(z.string(), StoredProviderProfileSchema).optional(),
+  imageProfiles: z.record(z.string(), StoredProviderProfileSchema).optional(),
+  updatedAt: z.string().min(1).max(40),
+}).strict();
+
+export interface StoredTextConfig {
   provider: TextProviderSettingId;
   arkPlan: ArkPlan;
   baseUrl: string;
@@ -78,7 +117,7 @@ interface StoredTextConfig {
   apiKey?: string;
 }
 
-interface StoredImageConfig {
+export interface StoredImageConfig {
   provider: ImageProviderSettingId;
   arkPlan: ArkPlan;
   baseUrl: string;
@@ -87,7 +126,7 @@ interface StoredImageConfig {
   apiKey?: string;
 }
 
-interface StoredProviderProfile {
+export interface StoredProviderProfile {
   provider: string;
   arkPlan: ArkPlan;
   baseUrl: string;
@@ -97,7 +136,7 @@ interface StoredProviderProfile {
   resolution?: string;
 }
 
-interface StoredModelConfig {
+export interface StoredModelConfig {
   text: StoredTextConfig;
   image: StoredImageConfig;
   /** 按提供方保存的配置档案；切换回来时无需重新填 Key。 */
@@ -190,9 +229,9 @@ function textProviderDefaults(
   switch (provider) {
     case 'deepseek':
       return {
-        baseUrl: env.LLM_DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com/v1',
+        baseUrl: env.LLM_DEEPSEEK_BASE_URL ?? 'https://api.deepseek.com',
         apiKey: env.LLM_DEEPSEEK_API_KEY ?? '',
-        model: env.LLM_DEEPSEEK_CHAT_MODEL ?? 'deepseek-chat',
+        model: env.LLM_DEEPSEEK_CHAT_MODEL ?? 'deepseek-flash',
       };
     case 'sensenova':
       return {
@@ -273,7 +312,7 @@ function imageProviderDefaults(
       return {
         baseUrl: env.IMAGE_SENSENOVA_BASE_URL ?? env.SENSENOVA_BASE_URL ?? 'https://token.sensenova.cn/v1',
         apiKey: env.IMAGE_SENSENOVA_API_KEY ?? env.SENSENOVA_API_KEY ?? '',
-        model: env.IMAGE_SENSENOVA_IMAGE_MODEL ?? env.SENSENOVA_IMAGE_MODEL ?? 'sensenova-image',
+        model: env.IMAGE_SENSENOVA_IMAGE_MODEL ?? env.SENSENOVA_IMAGE_MODEL ?? 'sensenova-u1.5-lite',
         resolution: '',
       };
     default:
@@ -289,8 +328,8 @@ function defaultTextConfig(env: NodeJS.ProcessEnv): StoredTextConfig {
     arkPlan: ('arkPlan' in defaults ? defaults.arkPlan : undefined) ?? arkPlanFromBaseUrl(defaults.baseUrl),
     baseUrl: defaults.baseUrl,
     model: defaults.model,
-    // DeepSeek 官方没有 reasoning_effort，推理由模型本身决定。
-    reasoningEffort: provider === 'deepseek' ? '' : env.LLM_REASONING_EFFORT ?? 'none',
+    // DeepSeek 官方支持 reasoning_effort（none/low/high/max），留空表示跟随模型默认。
+    reasoningEffort: env.LLM_REASONING_EFFORT ?? (provider === 'deepseek' ? '' : 'none'),
   };
 }
 
@@ -535,7 +574,7 @@ export async function saveModelConfig(
     arkPlan: textPlan,
     baseUrl: textBaseUrl,
     model: textModel,
-    reasoningEffort: parsed.text.provider === 'deepseek' ? '' : parsed.text.reasoningEffort,
+    reasoningEffort: parsed.text.reasoningEffort,
     ...(textKey ? { apiKey: textKey } : {}),
   };
   const imageConfig: StoredImageConfig = {
@@ -578,6 +617,61 @@ export async function saveModelConfig(
   return publicConfig(cachedState, env);
 }
 
+/**
+ * 清除应用内保存的全部模型与密钥（数据库 app_configs + 本地加密文件），
+ * 用于公共环境交还前重置。.env 环境变量不在此处修改。
+ */
+export async function resetModelConfig(env: NodeJS.ProcessEnv = process.env): Promise<PublicModelConfig> {
+  try {
+    deleteAppConfigSync(CONFIG_KEY);
+  } catch {
+    // 数据库未连接时只需清理本地文件
+  }
+  await rm(configFilePath(CONFIG_FILE_NAME), { force: true });
+  resetModelConfigCache();
+  return publicConfig(await loadState(true), env);
+}
+
+/** 读取当前应用内保存的完整模型配置（含密钥明文），仅供整库备份加密使用，不得下发浏览器。 */
+export async function readModelConfigSnapshot(): Promise<StoredModelConfig> {
+  const state = await loadState(true);
+  if (!state.stored) {
+    throw new Error('当前没有应用内保存的模型配置可迁移；请先在设置中保存模型与密钥。');
+  }
+  return state.stored;
+}
+
+/** 校验并归一化整库备份中的模型配置。 */
+export function parseModelConfigSnapshot(input: unknown): StoredModelConfig {
+  return normalizeStoredConfig(StoredModelConfigSchema.parse(input));
+}
+
+/** 用整库备份内容覆盖本地模型配置；数据库可用时写数据库，否则写本地加密文件。 */
+export async function writeModelConfigSnapshot(
+  input: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<PublicModelConfig> {
+  const stored = { ...parseModelConfigSnapshot(input), updatedAt: new Date().toISOString() };
+  const encrypted = await encryptValue(JSON.stringify(stored));
+  let storage: StorageKind = 'local';
+  if (isDbAvailable()) {
+    try {
+      writeAppConfigSync(CONFIG_KEY, encrypted);
+      storage = 'database';
+    } catch {
+      // 数据库写入失败时回退本地加密文件
+    }
+  }
+  if (storage === 'database') {
+    // 避免数据库不可用时旧本地副本重新生效；删除失败不影响已写入数据库的配置。
+    await rm(configFilePath(CONFIG_FILE_NAME), { force: true }).catch(() => undefined);
+  } else {
+    await writeEncryptedFile(configFilePath(CONFIG_FILE_NAME), JSON.stringify(stored));
+  }
+  cachedState = { stored, storage, databaseAvailable: storage === 'database' };
+  return publicConfig(cachedState, env);
+}
+
 function setTextEnv(env: NodeJS.ProcessEnv, config: StoredTextConfig): void {
   env.ECOM_LLM_PROVIDER = config.provider;
   if (config.provider === 'none') return;
@@ -597,8 +691,8 @@ function setTextEnv(env: NodeJS.ProcessEnv, config: StoredTextConfig): void {
   // 账单需要用接入方式区分标准价 / Agent Plan AFP / Coding Plan 套餐。
   if (config.provider === 'ark') env.LLM_ARK_PLAN = config.arkPlan;
   else delete env.LLM_ARK_PLAN;
-  // DeepSeek 官方没有该参数；其它提供方留空表示跟随模型默认，不发送 reasoning_effort。
-  if (config.provider === 'deepseek' || !config.reasoningEffort) delete env.LLM_REASONING_EFFORT;
+  // 留空表示跟随模型默认，不发送 reasoning_effort；DeepSeek 官方也支持该参数。
+  if (!config.reasoningEffort) delete env.LLM_REASONING_EFFORT;
   else env.LLM_REASONING_EFFORT = config.reasoningEffort;
 }
 

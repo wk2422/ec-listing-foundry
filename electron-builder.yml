@@ -1,7 +1,7 @@
 appId: com.listingfoundry.desktop
 productName: ec-listing-foundry
 executableName: ec-listing-foundry
-artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+artifactName: Setup-LF-${version}-${arch}.${ext}
 copyright: Copyright © 2026 ec-listing-foundry
 
 directories:

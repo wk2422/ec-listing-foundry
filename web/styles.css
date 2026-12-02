@@ -768,6 +768,19 @@ select.inp{appearance:none;background-image:linear-gradient(45deg,transparent 50
 .key-state{font-size:10px;color:var(--tx3);margin-top:7px}
 .key-state.ok{color:#047857}
 .model-save-row{display:flex;gap:8px;align-items:center;margin-top:4px}
+.model-test-result{display:grid;gap:6px;margin:10px 0 2px}
+.model-test-item{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;padding:8px 10px;
+  border:1px solid var(--line);border-radius:8px;background:#fafafa;font-size:11.5px;line-height:1.6}
+.model-test-item b{font-size:11.5px}
+.model-test-item span{color:var(--tx2)}
+.model-test-item.ok{border-color:#a7f3d0;background:#ecfdf5}
+.model-test-item.ok span{color:#047857}
+.model-test-item.bad{border-color:#fecaca;background:#fef2f2}
+.model-test-item.bad span{color:#b91c1c}
+.model-test-msg{flex:1;min-width:180px;word-break:break-word}
+.danger-card{padding:14px 16px;border:1px solid #fecaca;border-radius:10px;background:#fff7f7}
+.danger-card .settings-note{margin:0 0 10px}
+.danger-card .btn{width:auto}
 
 /* 生图范围：主图 / 详情 × 全量 / 部分 */
 .scope-rows{display:flex;flex-direction:column;gap:8px}

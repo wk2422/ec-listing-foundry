@@ -12,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { startServer, type DesktopHost, type RunningServer } from '../server/app.js';
-import { createBackup, summarizeBackup, verifyBackup } from '../src/lib/backup/export.js';
+import { BACKUP_EXTENSION, createBackup, summarizeBackup, verifyBackup } from '../src/lib/backup/export.js';
 import { RestoreError, clearRestoreMarker, readRestoreMarker, restoreBackup } from '../src/lib/backup/restore.js';
 import { formatBytes } from '../src/lib/storage/space.js';
 import { getRuntimePaths } from '../src/lib/runtime/paths.js';
@@ -543,39 +543,43 @@ function installSessionPolicies(): void {
   });
 }
 
-async function exportBackup(): Promise<{ canceled: boolean; dir?: string }> {
+async function exportBackup(): Promise<{ canceled: boolean; file?: string }> {
   if (!server) throw new Error('本地服务尚未启动');
-  const picked = await dialog.showOpenDialog({
-    title: '选择备份导出位置',
-    properties: ['openDirectory', 'createDirectory'],
-    defaultPath: windowState.lastExportDir ?? app.getPath('documents'),
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '-').slice(0, 19);
+  const picked = await dialog.showSaveDialog({
+    title: '导出整库数据备份',
+    defaultPath: path.join(
+      windowState.lastExportDir ?? app.getPath('documents'),
+      `ListingFoundry-backup-${stamp}${BACKUP_EXTENSION}`,
+    ),
+    filters: [{ name: 'ListingFoundry 数据备份', extensions: ['lfbak'] }],
   });
-  if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
+  if (picked.canceled || !picked.filePath) return { canceled: true };
   const result = await createBackup({
     paths: getRuntimePaths(),
-    targetParent: picked.filePaths[0],
+    targetFile: picked.filePath,
     appVersion: app.getVersion(),
     platform: `${process.platform}-${process.arch}`,
   });
-  windowState.lastExportDir = picked.filePaths[0];
+  windowState.lastExportDir = path.dirname(result.file);
   await saveWindowState();
   dialog.showMessageBox({
     type: 'info',
-    title: '备份已导出',
-    message: '备份目录已生成。',
-    detail: `位置：${result.dir}\n\n备份包含 db / jobs / billing；不含上传图、配置与日志。恢复后需要重新配置模型/代理并重新上传图片。`,
-    buttons: ['打开目录', '知道了'],
+    title: '数据备份已导出',
+    message: '整库备份文件已生成。',
+    detail: `位置：${result.file}\n\n包含数据库、任务、账单、上传图、耗时统计、模型与网络配置。文件已 AES-256 加密并签名，可用于换机迁移。`,
+    buttons: ['打开所在目录', '知道了'],
     defaultId: 0,
     noLink: true,
   }).then((choice) => {
-    if (choice.response === 0) void shell.openPath(result.dir);
+    if (choice.response === 0) shell.showItemInFolder(result.file);
   });
-  return { canceled: false, dir: result.dir };
+  return { canceled: false, file: result.file };
 }
 
 /**
- * 从备份恢复（方案 §6.6.1）：校验 → 关闭服务 → 恢复 → 重启。
- * 恢复后配置被移走、上传图不包含在备份中，首启会提示重新配置。
+ * 从整库备份恢复：验签/解密/校验 → 关闭服务 → 替换数据与配置 → 重启。
+ * 备份包含上传图、模型与网络配置；首启只提示恢复完成。
  */
 async function restoreFromBackup(): Promise<{ canceled: boolean }> {
   if (!server) throw new Error('本地服务尚未启动');
@@ -593,30 +597,32 @@ async function restoreFromBackup(): Promise<{ canceled: boolean }> {
   }
 
   const picked = await dialog.showOpenDialog({
-    title: '选择备份目录',
-    properties: ['openDirectory'],
+    title: '选择整库数据备份',
+    properties: ['openFile'],
     defaultPath: windowState.lastExportDir ?? app.getPath('documents'),
+    filters: [{ name: 'ListingFoundry 数据备份', extensions: ['lfbak'] }],
   });
   if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
-  const backupDir = picked.filePaths[0];
+  const backupFile = picked.filePaths[0];
 
-  const verified = await verifyBackup(backupDir);
+  const verified = await verifyBackup(backupFile);
   if (!verified.ok) {
     dialog.showErrorBox('备份校验失败', verified.issues.join('\n'));
     return { canceled: true };
   }
-  const summary = await summarizeBackup(backupDir);
+  const summary = await summarizeBackup(backupFile);
   const choice = dialog.showMessageBoxSync({
     type: 'warning',
-    title: '从备份恢复',
-    message: '恢复会用备份覆盖当前数据库、任务与账单。',
+    title: '从整库备份恢复',
+    message: '恢复会用备份覆盖当前数据库、任务、账单、上传图与配置。',
     detail: [
-      `备份：${backupDir}`,
+      `备份：${backupFile}`,
       `备份时间：${verified.meta?.createdAt ?? '未知'}`,
       `大小：${formatBytes(summary.bytes)}（${summary.files} 个文件）`,
+      '签名校验：通过',
       '',
-      '当前数据库会先快照到 backups/，旧任务、账单与配置会改名保留。',
-      '备份不含上传图与配置：恢复后需要重新配置模型/代理、重新上传图片；应用会自动重启。',
+      '当前数据库会先快照到 backups/，旧任务、账单、上传图与配置会改名保留。',
+      '模型/代理配置会随备份恢复；应用会自动重启。',
     ].join('\n'),
     buttons: ['恢复并重启', '取消'],
     defaultId: 1,
@@ -626,13 +632,13 @@ async function restoreFromBackup(): Promise<{ canceled: boolean }> {
   if (choice !== 0) return { canceled: true };
 
   quitting = true;
-  windowState.lastExportDir = path.dirname(backupDir);
+  windowState.lastExportDir = path.dirname(backupFile);
   await saveWindowState();
   await server?.close().catch(() => undefined);
   server = null;
   try {
-    const result = await restoreBackup({ backupDir, paths: getRuntimePaths() });
-    logger.log(`备份已恢复：${result.backupDir}（恢复前快照：${result.preRestoreDb ?? '无'}）`);
+    const result = await restoreBackup({ backupFile, paths: getRuntimePaths() });
+    logger.log(`整库备份已恢复：${result.backupFile}（恢复前快照：${result.preRestoreDb ?? '无'}）`);
   } catch (error) {
     logger.error('恢复备份失败', error);
     if (error instanceof RestoreError) {
@@ -652,14 +658,14 @@ async function showRestoreNoticeIfNeeded(): Promise<void> {
   if (!marker) return;
   const choice = await dialog.showMessageBox({
     type: 'info',
-    title: '已从备份恢复',
-    message: '当前数据来自备份恢复，配置与上传图需要重新设置。',
+    title: '已从整库备份恢复',
+    message: '数据库、上传图、模型与网络配置已随备份恢复。',
     detail: [
       marker.notes,
       '',
       `备份时间：${marker.backupCreatedAt}`,
       `恢复时间：${marker.restoredAt}`,
-      '历史记录中缺失的图片会显示「图片缺失」，重新上传商品图后可再次生成。',
+      '如提示配置缺失，请到「系统设置 → 模型与密钥」检查是否需要重新填写。',
     ].join('\n'),
     buttons: ['打开系统设置', '知道了'],
     defaultId: 0,

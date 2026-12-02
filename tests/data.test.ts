@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 
 import { loadCatalog, requireCategoryPack, requirePlatformRule, requireTemplate } from '../src/lib/data/catalog.js';
 import { buildSeedPayload } from '../src/lib/data/seed-payload.js';
 import { CORE_MODULES, CORE_SLOTS } from '../src/lib/data/schemas.js';
 import { resolvePlan, validatePlan } from '../src/lib/plan/resolve.js';
+import { APP_VERSION } from '../src/lib/version.js';
+import { summarizeCatalog } from '../src/lib/workflow/catalog-summary.js';
 
 const EXPECTED_PACKS = [
   'apparel',
@@ -28,6 +32,26 @@ test('loadCatalog：11 包 / 1 模板 / 6 平台，manifest 与 sha256 一致', 
     [...catalog.platformRules.keys()].sort(),
     ['alibaba', 'amazon', 'douyin', 'jd', 'pdd', 'taobao'],
   );
+});
+
+test('目录摘要：系统版本与 package.json 一致，平台规则字段完整', async () => {
+  const catalog = await loadCatalog();
+  const summary = summarizeCatalog(catalog);
+  const pkg = JSON.parse(readFileSync(path.resolve('package.json'), 'utf8')) as { version: string };
+  assert.equal(APP_VERSION, pkg.version);
+  assert.equal(summary.appVersion, pkg.version);
+  assert.equal(summary.template.version, '1.0.0');
+  assert.equal(summary.platforms.length, 6);
+
+  const taobao = summary.platforms.find((item) => item.key === 'taobao');
+  assert.ok(taobao);
+  assert.equal(taobao.status, 'active');
+  assert.equal(taobao.mainImages.whiteBgIndex, 1);
+  assert.deepEqual(taobao.mainImages.productFill, [0.7, 0.8]);
+  assert.equal(taobao.mainImages.preferredSlotOrder?.length, 5);
+  assert.ok(taobao.mainImages.allowedOptionalSlots?.includes('package'));
+  assert.equal(taobao.detail.longImage, true);
+  assert.match(taobao.notes.join(' '), /白底图固定第 5 张/);
 });
 
 test('数据层不再包含事实、固定候选库和品类视觉规范', async () => {

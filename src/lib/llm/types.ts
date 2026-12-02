@@ -21,10 +21,23 @@ export interface ChatRequest {
   signal?: AbortSignal;
 }
 
+/** 归一后的 token 用量；缓存命中与推理 token 仅部分提供方返回。 */
+export interface ChatUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  totalTokens?: number;
+  /** 命中上下文缓存的 prompt token（DeepSeek: prompt_tokens_details.cached_tokens）。 */
+  cachedPromptTokens?: number;
+  /** 思考过程 token（DeepSeek: completion_tokens_details.reasoning_tokens）。 */
+  reasoningTokens?: number;
+  /** 调用发生时的计价时段；按量计费模型由适配层声明。 */
+  ratePeriod?: 'peak' | 'offpeak';
+}
+
 export interface ChatResult {
   text: string;
   json?: unknown;
-  usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
+  usage?: ChatUsage;
 }
 
 export interface LlmProvider {
@@ -52,6 +65,8 @@ export interface LlmEnv {
   LLM_DEEPSEEK_BASE_URL?: string;
   LLM_DEEPSEEK_API_KEY?: string;
   LLM_DEEPSEEK_CHAT_MODEL?: string;
+  /** DeepSeek 高峰/空闲计价覆盖：auto（按时区自动判断）| peak | offpeak。 */
+  LLM_DEEPSEEK_RATE_PERIOD?: string;
   LLM_ARK_BASE_URL?: string;
   LLM_ARK_API_KEY?: string;
   LLM_ARK_CHAT_MODEL?: string;

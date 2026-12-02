@@ -8,7 +8,7 @@ import { createTaskImageClient } from '../src/lib/ai/task.js';
 import { gptImageSize } from '../src/lib/ai/openai.js';
 import { resolveImageProvider } from '../src/lib/ai/router.js';
 import type { ImageEnv } from '../src/lib/ai/types.js';
-import { sensenovaSize } from '../src/lib/ai/sensenova.js';
+import { createSenseNovaImageClient, sensenovaHdSize, sensenovaSize } from '../src/lib/ai/sensenova.js';
 import { establishTunnel, parseProxyUrl } from '../src/lib/ai/tunnel.js';
 
 test('未配置任何生图密钥时明确失败，不提供模拟兜底', () => {
@@ -52,6 +52,14 @@ test('尺寸映射符合各供应商约束', () => {
   assert.equal(sensenovaSize('3:4'), '768x1024');
   assert.equal(sensenovaSize('2:3'), '1024x1536');
   assert.equal(sensenovaSize('9:16'), '864x1536');
+  assert.equal(sensenovaHdSize('1:1'), '2048x2048');
+  assert.equal(sensenovaHdSize('9:16'), '1536x2720');
+  for (const size of ['1024x1024', '768x1024', '1024x1536', '864x1536', '2048x2048', '1536x2720']) {
+    const [width, height] = size.split('x').map(Number);
+    assert.ok(width! % 32 === 0 && height! % 32 === 0, `${size} 必须是 32 的倍数`);
+    assert.ok(width! >= 512 && height! >= 512 && width! <= 4096 && height! <= 4096);
+    assert.ok(Math.max(width!, height!) / Math.min(width!, height!) <= 3, `${size} 宽高比不得超过 3:1`);
+  }
 });
 
 test('OpenAI 兼容客户端按协议构造请求并解析 b64 结果', async () => {
@@ -94,6 +102,113 @@ test('OpenAI 兼容客户端按协议构造请求并解析 b64 结果', async ()
   assert.deepEqual(body.image, ['data:image/png;base64,AAAA']);
   assert.equal(result.mime, 'image/png');
   assert.equal(result.image.toString(), 'fake-png');
+});
+
+test('SenseNova 文生图走 generations：固定无水印、不扩写、b64 返回', async () => {
+  const calls: Array<{ url: string; init: Record<string, unknown> }> = [];
+  const fakeFetch = async (url: string, init: Record<string, unknown>) => {
+    calls.push({ url, init });
+    return {
+      ok: true,
+      status: 200,
+      text: async () => '',
+      json: async () => ({
+        data: [{ b64_json: Buffer.from('fake-png').toString('base64') }],
+        usage: { input_tokens: 1403, output_tokens: 4096, total_tokens: 5499, images_count: 1 },
+      }),
+      arrayBuffer: async () => new ArrayBuffer(0),
+      headers: { get: () => 'image/png' },
+    };
+  };
+  const provider = createSenseNovaImageClient({
+    baseUrl: 'https://token.sensenova.cn/v1/',
+    apiKey: 'secret',
+    model: 'sensenova-u1.5-lite',
+    fetchImpl: fakeFetch as unknown as typeof fetch,
+  });
+  const result = await provider.generate({
+    prompt: '商品主图',
+    negativePrompt: '文字',
+    ratio: '3:4',
+    hdImages: true,
+  });
+
+  assert.equal(provider.supportsReferenceImages, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]!.url, 'https://token.sensenova.cn/v1/images/generations');
+  assert.equal((calls[0]!.init.headers as Record<string, string>).authorization, 'Bearer secret');
+  const body = JSON.parse(calls[0]!.init.body as string) as Record<string, unknown>;
+  assert.equal(body.model, 'sensenova-u1.5-lite');
+  assert.equal(body.negative_prompt, '文字');
+  assert.equal(body.size, '1536x2048');
+  assert.equal(body.n, 1);
+  assert.equal(body.watermark, false);
+  assert.equal(body.prompt_extend, false);
+  assert.equal(body.response_format, 'b64_json');
+  assert.equal('image' in body, false);
+  assert.equal('images' in body, false);
+  assert.equal(result.image.toString(), 'fake-png');
+  assert.equal(result.meta.mode, 'text-to-image');
+  assert.equal(result.meta.pixels, 1536 * 2048);
+  assert.deepEqual(result.meta.usage, {
+    input_tokens: 1403,
+    output_tokens: 4096,
+    total_tokens: 5499,
+    images_count: 1,
+  });
+});
+
+test('SenseNova 有参考图时走 edits：images 数组与 auto 尺寸', async () => {
+  const calls: Array<{ url: string; init: Record<string, unknown> }> = [];
+  const fakeFetch = async (url: string, init: Record<string, unknown>) => {
+    calls.push({ url, init });
+    return {
+      ok: true,
+      status: 200,
+      text: async () => '',
+      json: async () => ({
+        data: [{ url: 'https://cdn.example/out.png' }],
+        usage: { input_tokens: 1000, output_tokens: 4096, input_tokens_details: { image_tokens: 8192 } },
+      }),
+      arrayBuffer: async () => Uint8Array.from(Buffer.from('downloaded')).buffer,
+      headers: { get: (name: string) => (name === 'content-type' ? 'image/png' : null) },
+    };
+  };
+  const provider = createSenseNovaImageClient({
+    baseUrl: 'https://token.sensenova.cn/v1',
+    apiKey: 'secret',
+    model: 'sensenova-u1.5-lite',
+    fetchImpl: fakeFetch as unknown as typeof fetch,
+  });
+  const result = await provider.generate({
+    prompt: '保持主体不变，换个背景',
+    ratio: '1:1',
+    negativePrompt: '文字',
+    referenceImages: ['data:image/png;base64,AAAA', 'https://cdn.example/ref.png'],
+  });
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0]!.url, 'https://token.sensenova.cn/v1/images/edits');
+  const body = JSON.parse(calls[0]!.init.body as string) as Record<string, unknown>;
+  assert.deepEqual(body.images, [
+    { image_url: 'data:image/png;base64,AAAA' },
+    { image_url: 'https://cdn.example/ref.png' },
+  ]);
+  assert.equal(body.size, 'auto');
+  assert.equal(body.watermark, false);
+  assert.equal(body.prompt_extend, false);
+  assert.equal('negative_prompt' in body, false);
+  assert.equal(calls[1]!.url, 'https://cdn.example/out.png');
+  assert.equal(result.image.toString(), 'downloaded');
+  assert.equal(result.mime, 'image/png');
+  assert.equal(result.meta.mode, 'image-to-image');
+  assert.equal(result.meta.referenceCount, 2);
+  assert.equal(result.meta.size, 'auto');
+  assert.deepEqual(result.meta.usage, {
+    input_tokens: 1000,
+    output_tokens: 4096,
+    input_tokens_details: { image_tokens: 8192 },
+  });
 });
 
 test('高清开关开启时使用提供方的高清尺寸，关闭时回退常规尺寸', async () => {
@@ -147,7 +262,8 @@ test('第三方中转站按创建任务→轮询状态→下载结果流程生�
   };
 
   const provider = createTaskImageClient({
-    baseUrl: 'https://task.example/v1',
+    // 只填域名时客户端应自动补齐 /v1
+    baseUrl: 'https://task.example',
     apiKey: 'secret',
     model: 'gpt-image-2',
     pollIntervalMs: 1,

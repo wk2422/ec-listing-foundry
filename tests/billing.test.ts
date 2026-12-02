@@ -36,6 +36,11 @@ const baseRecord: JobRecord = {
 
 test('文本与图片定价表按模型匹配', () => {
   assert.equal(getTextPrice('sensenova-6.8-flash-lite')?.inputPerM, 0);
+  assert.equal(getTextPrice('deepseek-flash')?.inputPerM, 2);
+  assert.equal(getTextPrice('deepseek-flash')?.cachedInputPerM, 0.04);
+  assert.equal(getTextPrice('deepseek-flash')?.offPeak?.outputPerM, 4);
+  assert.equal(getImagePrice('sensenova-u1.5-lite')?.usdPerCall, 0);
+  assert.equal(getImagePrice('sensenova-u1.6-lite')?.usdPerCall, 0);
   assert.equal(getImagePrice('gpt-image-2')?.usdPerCall, 0.038);
   assert.equal(getImagePrice('gemini-3-pro-image-preview')?.usdPerCall, 0.18);
   assert.equal(imageProviderMultiplier('task'), 1);
@@ -57,6 +62,46 @@ test('任务账单汇总文本与按次图片费用', () => {
   assert.equal(bill.text.totalCny, 5);
   assert.equal(bill.images.totalCny, 0.25346);
   assert.equal(bill.totalCny, 5.25346);
+});
+
+test('DeepSeek 按缓存命中 token 与高峰/空闲时段计价', () => {
+  const usage = {
+    provider: 'deepseek',
+    model: 'deepseek-flash',
+    promptTokens: 1_000_000,
+    cachedPromptTokens: 500_000,
+    completionTokens: 1_000_000,
+    totalTokens: 2_000_000,
+    at: 1,
+  };
+  const peak = buildJobBill(baseRecord, [{ ...usage, ratePeriod: 'peak' }]);
+  // 50 万未命中 × ¥2 + 50 万命中 × ¥0.04 + 100 万输出 × ¥8
+  assert.equal(peak.text.totalCny, 9.02);
+  const offPeak = buildJobBill(baseRecord, [{ ...usage, ratePeriod: 'offpeak' }]);
+  assert.equal(offPeak.text.totalCny, 4.51);
+});
+
+test('SenseNova 生图公测期按 ¥0 计价并标注来源', () => {
+  const record: JobRecord = {
+    ...baseRecord,
+    provider: 'sensenova',
+    model: 'sensenova-u1.5-lite',
+    items: [
+      {
+        ...baseRecord.items[0]!,
+        meta: {
+          provider: 'sensenova',
+          model: 'sensenova-u1.5-lite',
+          size: '1024x1024',
+          usage: { input_tokens: 1403, output_tokens: 4096, total_tokens: 5499, images_count: 1 },
+        },
+      },
+    ],
+  };
+  const bill = buildJobBill(record, []);
+  assert.equal(bill.images.entries[0]?.priced, true);
+  assert.equal(bill.images.totalCny, 0);
+  assert.match(bill.images.entries[0]?.note ?? '', /公测免费/);
 });
 
 test('非 65535.space 渠道按价目表保守价 ×2', () => {

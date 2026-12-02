@@ -38,14 +38,19 @@ pnpm dist:linux          # Linux deb + tar.gz x64
 
 - 生图配置只读 `IMAGE_*`，文本/识图配置只读 `LLM_*`；业务代码不直接读取厂商私有变量。
 - 桌面版在「系统设置 → 模型与密钥」保存配置；优先写数据库，失败才落本地加密文件。火山引擎支持三种接入方式：标准 API（按量付费，`/api/v3`）、Coding Plan（专属 Key + `/api/coding/v3`，仅文本/代码场景）、Agent Plan（专属 Key + `/api/plan/v3`，含生图）；套餐 Key 不可混用。
+- DeepSeek 文本按官方文档接入 `deepseek-flash` / `deepseek-v4-pro`，支持 `reasoning_effort` 与 JSON 输出；账单按接口返回的 `usage` 区分缓存命中 token，并按北京时间高峰/空闲时段计价（可用 `LLM_DEEPSEEK_RATE_PERIOD` 覆盖）。
+- 商汤 SenseNova 生图：无参考图走 `/images/generations`，有参考图走 `/images/edits`；固定关闭水印与提示词扩写。公测期免费，价目表按 ¥0 统计。
+- 整库备份/换机迁移：`系统设置 → 备份与迁移` 导出单个 `.lfbak` 文件，使用 AES-256-GCM 加密并由系统签名，包含数据库、任务、账单、上传图、耗时统计、模型与网络配置；恢复前先验签再解密，失败不会修改现有数据。
+- 「模型与密钥」提供「测试连通性」，会并行调用当前已保存的文本模型与生图模型各一次，确认端点、密钥与网络可用。
 - 「系统设置 → 网络代理」默认关闭；打开开关后才填写 HTTP(S) 代理信息，关闭时不配置代理并清除 `ECOM_LLM_PROXY` / `ECOM_IMAGE_PROXY`。代理作用于文本、生图与汇率请求；不支持 SOCKS5/PAC，代理失败明确报错，不静默直连。
 - AI 失败会停止并提示重试；规则草稿会标注「AI 未参与」，不伪装成 AI 生成。
 
-## 备份与恢复
+## 备份与迁移
 
-- 入口：「系统设置 → 备份与恢复」或应用菜单「文件 → 导出备份 / 从备份恢复」；路径由原生对话框选择。
-- 备份目录只含 `db/`（清空 `app_configs`）、`jobs/`、`billing/` 与 `backup-meta.json`；不含上传图、配置、日志、profile。
-- 恢复前校验 manifest / sha256 / integrity / schema 版本，先快照当前库到 `backups/pre-restore-*.db`，旧 jobs/billing/config 改名保留；成功后重启并提示重新配置模型/代理、按需重新上传图片。
+- 入口：「系统设置 → 备份与迁移」或应用菜单「文件 → 导出备份 / 从备份恢复」；路径由原生对话框选择。
+- 备份文件包含数据库（`app_configs` 清空）、`jobs`、`billing`、`uploads`、`metrics` 与模型/网络配置快照；不含 `logs`、`backups`、`profile`。
+- 恢复前先做 HMAC 签名校验，再解密并校验文件 sha256、数据库完整性与 schema 版本；通过后才快照当前库到 `backups/pre-restore-*.db`，旧 `jobs/billing/uploads/metrics/config` 改名保留；成功后自动重启。
+- 备份文件的加密/签名密钥是应用级固定材料，用于跨机器恢复和来源格式校验；请把 `.lfbak` 当作敏感文件保管。
 - 数据目录迁移先写 `relocation.json`，重启后复制校验，指针最后原子写；失败不改指针、旧目录保留。
 
 ## 检查命令

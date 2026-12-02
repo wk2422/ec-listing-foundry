@@ -13,8 +13,10 @@ import { mkdirSync, openSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { testConfiguredModels } from '../src/lib/config/model-check.js';
 import {
   getPublicModelConfig,
+  resetModelConfig,
   resolveRuntimeImageProvider,
   resolveRuntimeLlmProvider,
   SaveModelConfigSchema,
@@ -91,7 +93,7 @@ export interface DesktopHost {
   relaunch(): void;
   resetDataDir?(): Promise<{ canceled: boolean }>;
   /** 系统设置里的备份入口：路径由主进程原生对话框选择，页面不提交路径。 */
-  exportBackup?(): Promise<{ canceled: boolean; dir?: string }>;
+  exportBackup?(): Promise<{ canceled: boolean; file?: string }>;
   restoreBackup?(): Promise<{ canceled: boolean }>;
 }
 
@@ -814,6 +816,24 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
       sendJson(res, 200, publicConfig);
     } catch (error) {
       sendError(res, 500, 'MODEL_CONFIG_SAVE_FAILED', error instanceof Error ? error.message : '保存模型配置失败');
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/settings/models/reset') {
+    try {
+      sendJson(res, 200, await resetModelConfig(process.env));
+    } catch (error) {
+      sendError(res, 500, 'MODEL_CONFIG_RESET_FAILED', error instanceof Error ? error.message : '重置模型配置失败');
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && pathname === '/api/settings/models/test') {
+    try {
+      sendJson(res, 200, await testConfiguredModels());
+    } catch (error) {
+      sendError(res, 500, 'MODEL_CONNECTIVITY_TEST_FAILED', error instanceof Error ? error.message : '模型连通性测试失败');
     }
     return;
   }

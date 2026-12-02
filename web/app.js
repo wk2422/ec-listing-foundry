@@ -112,6 +112,8 @@ const state = {
   modelConfigSaving: false,
   modelConfigError: null,
   modelConfigNotice: null,
+  modelTesting: false,
+  modelTestResult: null,
   systemInfo: null,
   systemInfoLoading: false,
   systemInfoError: null,
@@ -420,9 +422,15 @@ function applyArkPreset(kind, plan) {
   }
 }
 
-/** 推理强度按各家官方支持的档位给出；DeepSeek 官方没有该参数，由模型决定。 */
+/** 推理强度按各家官方支持的档位给出；DeepSeek 支持 none/low/high/max（medium 等价 high）。 */
 const REASONING_OPTIONS = {
-  deepseek: [['', '跟随模型（deepseek-chat 不推理 / deepseek-reasoner 推理）']],
+  deepseek: [
+    ['', '跟随模型默认（思考开启，high）'],
+    ['none', 'none（关闭思考）'],
+    ['low', 'low'],
+    ['high', 'high'],
+    ['max', 'max'],
+  ],
   ark: [
     ['', '跟随模型默认'],
     ['none', 'none（关闭思考）'],
@@ -470,13 +478,13 @@ function settingOptions(items, selected) {
 
 const MODEL_SOURCE_LABEL = {
   database: '数据库',
-  local: '本地加密文件（数据库未连接）',
+  local: '本地加密文件',
   env: '.env 环境变量',
   none: '未配置',
 };
 
 const TEXT_MODEL_PRESETS = {
-  deepseek: { model: 'deepseek-chat', base: 'https://api.deepseek.com/v1' },
+  deepseek: { model: 'deepseek-flash', base: 'https://api.deepseek.com' },
   ark: { model: 'doubao-pro-32k', base: 'https://ark.cn-beijing.volces.com/api/v3' },
   sensenova: { model: 'sensenova-6.8-flash-lite', base: 'https://token.sensenova.cn/v1' },
   openai: { model: 'gpt-4o-mini', base: 'https://api.openai.com/v1' },
@@ -544,6 +552,17 @@ function applyProviderProfile(kind, provider, profile) {
     }
   }
   setModelKeyPlaceholder(kind, provider, profile);
+}
+
+function renderModelTestResult() {
+  const result = state.modelTestResult;
+  if (!result) return '';
+  const row = (label, item) => {
+    const detail = [item.provider, item.model].filter(Boolean).join(' · ');
+    const extra = [item.latencyMs ? `${item.latencyMs} ms` : '', item.message].filter(Boolean).join(' · ');
+    return `<div class="model-test-item ${item.ok ? 'ok' : 'bad'}"><b>${label}</b><span>${esc(detail)}</span><span class="model-test-msg">${esc(extra)}</span></div>`;
+  };
+  return `<div class="model-test-result">${row('文本模型', result.text)}${row('生图模型', result.image)}</div>`;
 }
 
 function renderModelSettings() {
@@ -623,12 +642,14 @@ function renderModelSettings() {
       <p class="settings-note" data-ark-plan-note="image" ${config.image.provider === 'ark' ? '' : 'hidden'}>Agent Plan 生图用专属 Key + <code>/api/plan/v3</code>，可选 <code>doubao-seedream-5.5</code>、<code>5.0-pro</code>、<code>5.0-flash</code>；Coding Plan 不提供生图，请选标准 API 或 Agent Plan。</p>
       <p class="settings-note">“自动”表示不指定固定像素档位，由 Seedream 按每个图位的 1:1 / 3:4 / 9:16 等比例选择推荐尺寸；选 1K / 1.5K / 2K 则统一使用该档位。</p>
     </div>
-    ${state.modelConfigNotice ? `<p class="settings-note"><b>${state.modelConfigNotice.error ? '保存失败：' : '保存成功：'}</b>${esc(state.modelConfigNotice.text)}</p>` : ''}
+    ${state.modelConfigNotice ? `<p class="settings-note"><b>${state.modelConfigNotice.error ? '操作失败：' : state.modelConfigNotice.label ? `${esc(state.modelConfigNotice.label)}：` : '保存成功：'}</b>${esc(state.modelConfigNotice.text)}</p>` : ''}
     <div class="model-save-row">
       <button class="btn btn-primary" data-action="save-model-settings" ${state.modelConfigSaving ? 'disabled' : ''}>${state.modelConfigSaving ? '保存中…' : '保存模型配置'}</button>
-      <button class="btn btn-sm" data-action="reload-model-settings" ${state.modelConfigSaving ? 'disabled' : ''}>重新读取</button>
+      <button class="btn" data-action="test-model-connectivity" ${state.modelConfigSaving || state.modelTesting ? 'disabled' : ''}>${state.modelTesting ? '测试中…' : '测试连通性'}</button>
     </div>
-    <p class="settings-note">模型 ID 可直接编辑；供应商更新模型 ID 后改这里即可，切换接入方式不会覆盖自定义 ID。保存时优先写入数据库；数据库不可用时才落本地加密文件。API Key 只在保存时提交，读取时仅返回是否已配置（AES-256-GCM 加密）。留空保存会保留已有密钥或继续使用 .env。</p>`;
+    ${renderModelTestResult()}
+    <p class="settings-note">模型 ID 可直接编辑；供应商更新模型 ID 后改这里即可，切换接入方式不会覆盖自定义 ID。保存时优先写入数据库；数据库不可用时才落本地加密文件。API Key 只在保存时提交，读取时仅返回是否已配置（AES-256-GCM 加密）。留空保存会保留已有密钥或继续使用 .env。</p>
+    <p class="settings-note">「测试连通性」会用当前已保存的配置各调用一次文本模型（少量 token）和生图模型（1 张图），用于确认密钥、端点与网络是否可用；表单修改请先保存再测试，测试不会保存生成图片。模型与密钥会随「备份与迁移」的整库备份一起加密导出；公共环境交还前可在设置页的「重置模型与密钥」卡片清除应用内配置（.env 文件不受影响）。</p>`;
 }
 
 async function loadModelConfig(force = false) {
@@ -700,6 +721,7 @@ async function saveModelSettingsFromForm() {
     });
     state.modelConfig = config;
     state.modelConfigError = null;
+    state.modelTestResult = null;
     const where = config.storage === 'database'
       ? '数据库'
       : config.storage === 'local' ? '本地加密文件（数据库未连接）' : '当前配置';
@@ -715,6 +737,54 @@ async function saveModelSettingsFromForm() {
     renderSettings();
     // 生图分辨率决定图位确认页是否显示「是否输出高清图片」，保存后同步重绘当前步骤。
     if (state.step === 4) render();
+  }
+}
+
+async function resetModelSettings() {
+  if (state.modelConfigSaving) return;
+  if (!window.confirm('确定清除应用内保存的所有模型与 API Key 吗？\n\n会删除数据库中的模型配置和本地加密配置文件，此操作不可撤销。.env 环境变量不会被修改。')) {
+    return;
+  }
+  state.modelConfigSaving = true;
+  renderSettings();
+  try {
+    const config = await api('/api/settings/models/reset', { method: 'POST' });
+    state.modelConfig = config;
+    state.modelConfigError = null;
+    state.modelTestResult = null;
+    state.modelConfigNotice = {
+      error: false,
+      label: '重置完成',
+      text: '已清除应用内保存的模型与密钥。若仍显示已配置，请检查 .env 环境变量。',
+    };
+    showToast('模型与密钥已重置');
+  } catch (error) {
+    state.modelConfigNotice = { error: true, text: error.message || '重置模型配置失败' };
+    showToast(state.modelConfigNotice.text, true);
+  } finally {
+    state.modelConfigSaving = false;
+    renderSettings();
+    if (state.step === 4) render();
+  }
+}
+
+async function testModelConnectivity() {
+  if (state.modelTesting || state.modelConfigSaving) return;
+  state.modelTesting = true;
+  state.modelTestResult = null;
+  state.modelConfigNotice = null;
+  renderSettings();
+  try {
+    const result = await api('/api/settings/models/test', { method: 'POST' });
+    state.modelTestResult = result;
+    const okCount = [result?.text?.ok, result?.image?.ok].filter(Boolean).length;
+    showToast(okCount === 2 ? '文本与生图模型均可用' : `连通性测试完成：${okCount}/2 可用`, okCount !== 2);
+  } catch (error) {
+    state.modelConfigNotice = { error: true, text: error.message || '模型连通性测试失败' };
+    showToast(state.modelConfigNotice.text, true);
+  } finally {
+    state.modelTesting = false;
+    renderSettings();
   }
 }
 
@@ -759,11 +829,13 @@ function renderDataDirSettings() {
 }
 
 function renderBackupSettings() {
+  const busy = state.backupBusy || state.restoreBusy;
   return `
-    <p class="settings-note">备份包含数据库（清空模型/代理配置）、任务与账单；上传图、配置与日志不纳入。恢复前会先快照当前数据，并在重启后提示重新配置。</p>
+    <p class="settings-note">整库备份为一个 <code>.lfbak</code> 文件，包含数据库、任务、账单、上传图、耗时统计、模型与网络配置；文件使用 AES-256-GCM 加密并带系统签名。恢复前会先验签，确认是套图工坊导出的文件后才解密导入；验签或解密失败不会修改现有数据。</p>
+    <p class="settings-note">备份内含 API Key 与代理密码，请妥善保管。恢复会覆盖当前数据库、任务、上传图与配置，并自动重启应用；恢复到新机器即可完成换机迁移。</p>
     <div class="model-save-row">
-      <button class="btn btn-sm" data-action="export-backup" ${state.backupBusy ? 'disabled' : ''}>${state.backupBusy ? '导出中…' : '导出备份…'}</button>
-      <button class="btn btn-sm" data-action="restore-backup" ${state.restoreBusy ? 'disabled' : ''}>${state.restoreBusy ? '恢复中…' : '从备份恢复…'}</button>
+      <button class="btn btn-sm" data-action="export-backup" ${busy ? 'disabled' : ''}>${state.backupBusy ? '导出中…' : '导出数据备份…'}</button>
+      <button class="btn btn-sm" data-action="restore-backup" ${busy ? 'disabled' : ''}>${state.restoreBusy ? '恢复中…' : '从数据备份恢复…'}</button>
     </div>`;
 }
 
@@ -931,7 +1003,7 @@ async function exportBackupFromSettings() {
   renderSettings();
   try {
     const result = await api('/api/system/backup/export', { method: 'POST' });
-    if (!result?.canceled && result?.dir) showToast(`备份已导出：${result.dir}`);
+    if (!result?.canceled && result?.file) showToast(`数据备份已导出：${result.file}`);
   } catch (error) {
     showToast(error.message || '导出备份失败', true);
   } finally {
@@ -1034,11 +1106,18 @@ function renderSettings() {
       ${renderModelSettings()}
     </section>
     <section class="settings-section">
+      <h3>重置模型与密钥</h3>
+      <div class="danger-card">
+        <p class="settings-note">清除应用内保存的全部模型配置与 API Key（数据库记录和本地加密文件都会删除）。不会修改 <code>.env</code> 环境变量；适合公共环境交还前清理，操作不可撤销。</p>
+        <button class="btn btn-danger" data-action="reset-model-settings" ${state.modelConfigSaving || state.modelTesting ? 'disabled' : ''}>重置模型与密钥</button>
+      </div>
+    </section>
+    <section class="settings-section">
       <h3>数据目录</h3>
       ${renderDataDirSettings()}
     </section>
     <section class="settings-section">
-      <h3>备份与恢复</h3>
+      <h3>备份与迁移</h3>
       ${renderBackupSettings()}
     </section>
     <section class="settings-section">
@@ -4918,6 +4997,8 @@ document.addEventListener('click', async (event) => {
   if (action === 'reset-settings') resetSettings();
   if (action === 'save-model-settings') await saveModelSettingsFromForm();
   if (action === 'reload-model-settings') await loadModelConfig(true);
+  if (action === 'test-model-connectivity') await testModelConnectivity();
+  if (action === 'reset-model-settings') await resetModelSettings();
   if (action === 'reload-system-info') await loadSystemInfo(true);
   if (action === 'reload-network-settings') await loadNetworkConfig(true);
   if (action === 'save-network-settings') await saveNetworkSettingsFromForm();

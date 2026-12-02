@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "generatedAt": "2026-12-02T03:33:59.707802+00:00",
+  "generatedAt": "2026-12-02T06:42:01.090152+00:00",
   "categoryPacks": [
     {
       "key": "apparel",
@@ -300,42 +300,42 @@
       "name": "1688",
       "version": "2026-11",
       "file": "platform-rules/alibaba.json",
-      "sha256": "af0ba4a3ff7071f6a66a0424d57ccfc5ef28cd41d365ba52013816379183aebf"
+      "sha256": "00e7f55b703a00e038bbec79093298cafb7acfa2942318b62dc8d7b0bf3f6876"
     },
     {
       "key": "amazon",
       "name": "Amazon",
       "version": "2026-11",
       "file": "platform-rules/amazon.json",
-      "sha256": "a4044d2a53e577ae4e6b9d3169614232d4600f08aab620bfec84729b0d210a94"
+      "sha256": "91f47406667f4d90aad17ebb06066315d3a62547a0aad5bc2a8eebeaf03a1cc8"
     },
     {
       "key": "douyin",
       "name": "抖音小店",
       "version": "2026-11",
       "file": "platform-rules/douyin.json",
-      "sha256": "4d0ffed5472c7d3d456b9e5f54f88d01066d395cf636689987574f0fa2ea88d9"
+      "sha256": "9edac0a9bcc2f3b6a8451b02dd2948e9c218fab04b39d179380a590f16208dd3"
     },
     {
       "key": "jd",
       "name": "京东",
       "version": "2026-11",
       "file": "platform-rules/jd.json",
-      "sha256": "ce63cc6784c3e888098c42c90a327981767483a2e60fe6c10f8e2c14c8a65e22"
+      "sha256": "3dbcb77efdc2f9f641044b2e860846fee62fb85ac7dc37572ae88fb8db605fe8"
     },
     {
       "key": "pdd",
       "name": "拼多多",
       "version": "2026-11",
       "file": "platform-rules/pdd.json",
-      "sha256": "8d8845d9bc4bc40448b13e4f99d7a12eef57426e60eb4ba36d008f36f1a11fc4"
+      "sha256": "aaaed254df87c8a92f552a07beae016756f758ab4e5b44778f40c01c4405d08a"
     },
     {
       "key": "taobao",
       "name": "淘宝/天猫",
       "version": "2026-11",
       "file": "platform-rules/taobao.json",
-      "sha256": "8d4fd25a39151b3b325c049be13dac2e3c7bfed2fa0a1a5c0ac2f660440bb973"
+      "sha256": "b5495821b42f55334396514bed071232150e6d2bab935954184bd96d4b2c5011"
     }
   ]
 }

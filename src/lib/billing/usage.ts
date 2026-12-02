@@ -5,7 +5,7 @@ import path from 'node:path';
 import { getRuntimePaths } from '../runtime/paths.js';
 
 import type { BillingPlan } from './pricing.js';
-import type { LlmProvider } from '../llm/types.js';
+import type { ChatUsage, LlmProvider } from '../llm/types.js';
 
 export interface TextUsageEntry {
   provider: string;
@@ -15,6 +15,9 @@ export interface TextUsageEntry {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  cachedPromptTokens?: number;
+  reasoningTokens?: number;
+  ratePeriod?: 'peak' | 'offpeak';
   at: number;
 }
 
@@ -80,7 +83,7 @@ async function appendTextUsage(billingId: string, entry: TextUsageEntry): Promis
 export async function recordTextUsage(
   provider: string,
   model: string,
-  usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number },
+  usage?: ChatUsage,
   plan?: BillingPlan,
 ): Promise<void> {
   const billingId = getBillingId();
@@ -92,6 +95,9 @@ export async function recordTextUsage(
     promptTokens: usage?.promptTokens ?? 0,
     completionTokens: usage?.completionTokens ?? 0,
     totalTokens: usage?.totalTokens ?? 0,
+    ...(usage?.cachedPromptTokens !== undefined ? { cachedPromptTokens: usage.cachedPromptTokens } : {}),
+    ...(usage?.reasoningTokens !== undefined ? { reasoningTokens: usage.reasoningTokens } : {}),
+    ...(usage?.ratePeriod ? { ratePeriod: usage.ratePeriod } : {}),
     at: Date.now(),
   };
   const previous = writeLocks.get(billingId) ?? Promise.resolve();

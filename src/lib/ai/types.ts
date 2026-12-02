@@ -31,6 +31,8 @@ export interface ImageProvider {
   readonly id: ImageProviderId;
   /** 实际使用的生图模型名，用于生成记录。 */
   readonly model?: string;
+  /** 能力声明：是否接受产品锁定参考图；不声明即视为不支持。 */
+  readonly supportsReferenceImages?: boolean;
   generate(request: ImageGenerateRequest): Promise<ImageGenerateResult>;
 }
 

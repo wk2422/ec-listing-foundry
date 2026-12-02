@@ -15,6 +15,8 @@ export interface OpenAICompatibleChatConfig {
   proxy?: ProxyConfig;
   /** 计费口径；方舟按接入方式声明，其它提供方默认标准价。 */
   billingPlan?: 'standard' | 'coding' | 'agent';
+  /** 按量模型的计价时段探测（如 DeepSeek 高峰/空闲）；不声明则不写 usage。 */
+  ratePeriod?: () => 'peak' | 'offpeak';
 }
 
 function defaultFetch(): FetchLike {
@@ -99,7 +101,13 @@ export function createOpenAICompatibleChatProvider(
 
         const payload = (await response.json()) as {
           choices?: Array<{ message?: { content?: unknown; reasoning_content?: unknown } }>;
-          usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+          usage?: {
+            prompt_tokens?: number;
+            completion_tokens?: number;
+            total_tokens?: number;
+            prompt_tokens_details?: { cached_tokens?: number; prompt_cache_hit_tokens?: number };
+            completion_tokens_details?: { reasoning_tokens?: number };
+          };
         };
         const message = payload.choices?.[0]?.message;
         const contentText = extractContentText(message);
@@ -149,6 +157,15 @@ export function createOpenAICompatibleChatProvider(
                 promptTokens: usage.prompt_tokens,
                 completionTokens: usage.completion_tokens,
                 totalTokens: usage.total_tokens,
+                ...(usage.prompt_tokens_details?.cached_tokens !== undefined
+                  ? { cachedPromptTokens: usage.prompt_tokens_details.cached_tokens }
+                  : usage.prompt_tokens_details?.prompt_cache_hit_tokens !== undefined
+                    ? { cachedPromptTokens: usage.prompt_tokens_details.prompt_cache_hit_tokens }
+                    : {}),
+                ...(usage.completion_tokens_details?.reasoning_tokens !== undefined
+                  ? { reasoningTokens: usage.completion_tokens_details.reasoning_tokens }
+                  : {}),
+                ...(config.ratePeriod ? { ratePeriod: config.ratePeriod() } : {}),
               },
             }
           : {}),

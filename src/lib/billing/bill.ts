@@ -195,7 +195,13 @@ function textEntryCost(entry: TextUsageEntry, rate: number): {
   const price = getTextPrice(entry.model);
   if (!price) return { costCny: 0, priced: false, unitPrice: '未知模型', plan };
   const convert = price.currency === 'USD' ? rate : 1;
-  const costCny = ((promptTokens * price.inputPerM) + (completionTokens * price.outputPerM)) * convert / 1_000_000;
+  const offPeak = entry.ratePeriod === 'offpeak' ? price.offPeak : undefined;
+  const inputPerM = offPeak?.inputPerM ?? price.inputPerM;
+  const outputPerM = offPeak?.outputPerM ?? price.outputPerM;
+  const cachedInputPerM = offPeak?.cachedInputPerM ?? price.cachedInputPerM ?? inputPerM;
+  const cached = Math.min(promptTokens, Math.max(0, entry.cachedPromptTokens ?? 0));
+  const uncached = promptTokens - cached;
+  const costCny = (uncached * inputPerM + cached * cachedInputPerM + completionTokens * outputPerM) * convert / 1_000_000;
   return {
     costCny: roundCost(costCny),
     priced: true,

@@ -8,11 +8,12 @@ import type { SaveModelConfigInput } from '../src/lib/config/model-config.js';
 import {
   getPublicModelConfig,
   getRuntimeModelEnv,
+  resetModelConfig,
   resetModelConfigCache,
   saveModelConfig,
 } from '../src/lib/config/model-config.js';
 import { saveNetworkConfig } from '../src/lib/config/network-config.js';
-import { encryptValue, resetSecureStore } from '../src/lib/config/secure-store.js';
+import { configFilePath, encryptValue, resetSecureStore } from '../src/lib/config/secure-store.js';
 import { closeDatabase, getDb, openDatabase } from '../src/lib/db/driver.js';
 import { migrate } from '../src/lib/db/migrate.js';
 import { configureRuntime, resetRuntimePaths } from '../src/lib/runtime/paths.js';
@@ -267,6 +268,58 @@ test('旧配置的 image.provider=auto 自动迁移为具体提供方', async ()
   assert.equal(config.image.provider, 'ark');
   assert.equal(config.image.arkPlan, 'standard');
   assert.equal(config.image.baseUrl, 'https://ark.cn-beijing.volces.com/api/v3');
+});
+
+test('默认模型与适配器对齐：DeepSeek 当前模型、SenseNova 生图模型', async () => {
+  configureRuntime({ dataRoot: tempDir() });
+  const config = await getPublicModelConfig({
+    ECOM_LLM_PROVIDER: 'deepseek',
+    ECOM_IMAGE_PROVIDER: 'sensenova',
+  });
+  assert.equal(config.text.provider, 'deepseek');
+  assert.equal(config.text.baseUrl, 'https://api.deepseek.com');
+  assert.equal(config.text.model, 'deepseek-flash');
+  assert.equal(config.image.provider, 'sensenova');
+  assert.equal(config.image.model, 'sensenova-u1.5-lite');
+});
+
+test('DeepSeek 配置保留 reasoning_effort 并注入运行时', async () => {
+  process.env.ECOM_CONFIG_SECRET = 'test-secret';
+  withDb();
+  const saved = await saveModelConfig({
+    text: { provider: 'deepseek', baseUrl: '', model: '', apiKey: 'sk-deep', reasoningEffort: 'max' },
+    image: { provider: 'sensenova', baseUrl: '', model: '', apiKey: 'img-key', resolution: '' },
+  }, {});
+  assert.equal(saved.text.reasoningEffort, 'max');
+  assert.equal(saved.image.model, 'sensenova-u1.5-lite');
+  const runtime = await getRuntimeModelEnv({});
+  assert.equal(runtime.LLM_DEEPSEEK_API_KEY, 'sk-deep');
+  assert.equal(runtime.LLM_REASONING_EFFORT, 'max');
+});
+
+test('重置模型配置清空数据库记录与本地加密文件', async () => {
+  process.env.ECOM_CONFIG_SECRET = 'test-secret';
+  withDb();
+  await saveModelConfig(input('sk-reset'), {});
+  assert.equal((await getPublicModelConfig({})).text.hasKey, true);
+
+  const after = await resetModelConfig({});
+  assert.equal(after.text.hasKey, false);
+  assert.equal(after.image.hasKey, false);
+  const row = getDb().prepare("SELECT key FROM app_configs WHERE key = 'model-config'").get();
+  assert.equal(row, undefined);
+});
+
+test('数据库不可用时重置会删除本地加密模型文件', async () => {
+  process.env.ECOM_CONFIG_SECRET = 'test-secret';
+  configureRuntime({ dataRoot: tempDir() });
+  await saveModelConfig(input('sk-local-reset'), {});
+  assert.equal(existsSync(configFilePath('models.enc')), true);
+
+  const after = await resetModelConfig({});
+  assert.equal(existsSync(configFilePath('models.enc')), false);
+  assert.equal(after.text.hasKey, false);
+  assert.equal(after.image.hasKey, false);
 });
 
 test('本地加密配置在数据库可用后可读，保存后迁移到数据库', async () => {

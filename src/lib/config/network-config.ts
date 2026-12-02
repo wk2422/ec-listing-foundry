@@ -57,6 +57,16 @@ export interface SaveNetworkConfigInput {
   password?: string;
 }
 
+const StoredNetworkConfigSchema = z.object({
+  enabled: z.boolean(),
+  mode: z.enum(['direct', 'manual']),
+  host: z.string().max(255),
+  port: z.number().int().min(1).max(65535).optional(),
+  username: z.string().max(200).optional(),
+  password: z.string().max(500).optional(),
+  updatedAt: z.string().min(1).max(40),
+}).strict();
+
 export interface StoredNetworkConfig {
   enabled: boolean;
   mode: 'direct' | 'manual';
@@ -212,6 +222,42 @@ export async function getPublicNetworkConfig(env: NodeJS.ProcessEnv = process.en
 /** 供 getRuntimeModelEnv() 注入/清除 ECOM_*_PROXY。 */
 export async function getEffectiveNetworkConfig(env: NodeJS.ProcessEnv = process.env): Promise<StoredNetworkConfig> {
   return (await loadNetworkConfig(env)).config;
+}
+
+/** 读取含密码的完整网络配置，仅供整库备份加密使用，不得下发浏览器。 */
+export async function readNetworkConfigSnapshot(env: NodeJS.ProcessEnv = process.env): Promise<StoredNetworkConfig> {
+  return (await loadNetworkConfig(env)).config;
+}
+
+export function parseNetworkConfigSnapshot(input: unknown): StoredNetworkConfig {
+  return StoredNetworkConfigSchema.parse(input);
+}
+
+/** 用整库备份内容覆盖网络配置；数据库可用时写数据库，否则写本地加密文件。 */
+export async function writeNetworkConfigSnapshot(
+  input: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<PublicNetworkConfig> {
+  const stored = parseNetworkConfigSnapshot(input);
+  const encrypted = await encryptValue(JSON.stringify(stored));
+  let storage: 'database' | 'local' = 'local';
+  if (isDbAvailable()) {
+    try {
+      writeAppConfigSync(CONFIG_KEY, encrypted);
+      storage = 'database';
+    } catch {
+      // 数据库不可写时回退本地加密文件
+    }
+  }
+  if (storage !== 'database') {
+    await writeEncryptedFile(configFilePath(NETWORK_FILE), JSON.stringify(stored));
+  }
+  applyNetworkEnv(env, stored);
+  return publicConfig({
+    config: stored,
+    source: storage,
+    databaseAvailable: isDbAvailable(),
+  });
 }
 
 export async function saveNetworkConfig(

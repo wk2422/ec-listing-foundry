@@ -87,8 +87,9 @@
 - 配置读取顺序：DB `app_configs` → `config/*.enc` → 环境变量 → 默认值；保存时 DB 成功即完成，DB 失败才写本地加密文件，并在 `storage` 字段体现。
 - 密钥优先 `safeStorage`（Windows DPAPI / Linux keyring），不可用才回退 `config/.secret`（0600）；明文密钥不得进 DB、日志、备份。
 - 网络代理默认关闭；开关打开后才配置 HTTP(S) 代理。`getRuntimeModelEnv()` 负责注入/删除 `ECOM_LLM_PROXY` / `ECOM_IMAGE_PROXY`；关闭或直连必须删除旧变量，代理失败明确报错，不静默直连。
-- 导出备份只含 DB（清空 `app_configs`）+ jobs + billing；uploads/config/logs/profile/backups 不纳入，manifest 标注 `configStripped: true`；入口为「系统设置 → 备份与恢复」或应用菜单，路径由桌面回调的原生对话框选择，页面不提交路径。
-- 恢复备份必须先关闭服务与 SQLite 连接；先校验 manifest/sha256/integrity/schema 版本，再把当前库快照到 `backups/pre-restore-*.db`，旧 `jobs/billing/config` 改名保留，config 不随备份恢复；全部成功后写 `.restore-pending.json`，首启提示后删除。
+- 导出备份为单个 `.lfbak`：AES-256-GCM 加密 + HMAC-SHA256 签名；包含 DB（清空 `app_configs`）+ jobs + billing + uploads + metrics + 模型/网络便携配置快照；不含 logs/backups/profile。入口为「系统设置 → 备份与迁移」或应用菜单，路径由桌面回调的原生对话框选择，页面不提交路径。
+- 恢复备份必须先关闭服务与 SQLite 连接；先验签（确认是系统导出）再解密，再校验逐文件 sha256、DB integrity 与 schema 版本；通过后才把当前库快照到 `backups/pre-restore-*.db`，旧 `jobs/billing/uploads/metrics/config` 改名保留；配置用当前机器密钥重新加密后写回；全部成功后写 `.restore-pending.json`，首启提示后删除。
+- 备份文件中的 API Key 与代理密码必须处于加密载荷内，禁止明文出现在 `.lfbak` 头部、日志或临时明文文件中；加密/签名密钥为应用级固定材料，需在文档中说明其边界。
 - 恢复后缺上传图导致的任务不得静默续跑：用 `planJobResume()` 标记 `blocked` 并提示重新上传。
 - 生成前用 `src/lib/storage/space.ts` 检查 dataRoot 剩余空间（至少 512MB），不足返回 507，不阻塞 CLI 之外的启动。
 
@@ -100,6 +101,7 @@
 - `tests/server-start.test.ts`、`tests/network-config.test.ts`、`tests/model-config-db.test.ts`；
 - `tests/data-dir.test.ts`、`tests/backup.test.ts`、`tests/backup-restore.test.ts`；
 - `tests/storage-space.test.ts`、`tests/job-resume.test.ts`；
+- `tests/model-check.test.ts`；
 - `tests/conventions.test.ts` 静态检查：业务层 `process.cwd()`、`node:sqlite` 越界、`@prisma/client` 进入运行时、`PROXY_*`/`TASK_*` 越权读取。
 
 提交前：
