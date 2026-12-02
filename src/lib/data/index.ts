@@ -1,7 +1,7 @@
 export {
   type Catalog,
   DataValidationError,
-  DEFAULT_DATA_DIR,
+  defaultCatalogDir,
   loadCatalog,
   requireCategoryPack,
   requirePlatformRule,

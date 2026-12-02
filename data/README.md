@@ -10,7 +10,7 @@
 - 3 份由数据展开出的示例计划
 - 3 个 JSON Schema
 - 1 份带 sha256 的清单
-- TypeScript 侧 Zod 契约、加载器、EffectivePlan 解析器与 Prisma Seed
+- TypeScript 侧 Zod 契约、加载器、EffectivePlan 解析器；SQLite baseline 迁移在 `db/migrations/`
 
 ---
 
@@ -29,6 +29,8 @@ data/
 │   ├── pet.json
 │   ├── jewelry.json
 │   └── sports.json
+├── db/
+│   └── migrations/         # SQLite baseline（运行时由 src/lib/db/migrate.ts 执行）
 ├── templates/
 │   └── tpl_universal_v1.json
 ├── platform-rules/
@@ -188,11 +190,11 @@ python3 scripts/resolve_plan.py --check-all
 pnpm typecheck
 pnpm test
 
-# 只校验并打印 seed 记录，不连数据库
-pnpm db:seed:dry
+# Prisma 模型校验（仅开发期；需要 DATABASE_URL=file:./dev.db）
+pnpm db:validate
 
-# 静态检查（Prisma CLI 不可用时的兜底）
-python3 scripts/check_prisma.py
+# 生成 SQLite baseline（模型变更时）
+DATABASE_URL="file:./dev.db" pnpm db:diff > data/db/migrations/000N_xxx.sql
 ```
 
 `validate_data.py` 不只看 JSON 语法，还检查：
@@ -229,7 +231,7 @@ python3 scripts/check_prisma.py
 - `CategoryPack.configJson` / `TemplateVersion.configJson` 直接存本目录 JSON，不用拆成几十张表；
 - 删除优先 `deletedAt` 或归档，避免历史引用断裂。
 
-> 本仓库已加入 Prisma CLI（devDependency）。`pnpm db:validate` 通过，并已生成 `prisma/migrations/20261201000000_ai_flow_baseline` 基线迁移；临时 PostgreSQL 16 上已验证 `migrate deploy` 和 seed，旧库需要按 `prisma/README.md` 重建。`scripts/check_prisma.py` 仅作为无 CLI 环境的静态兜底。
+> `electron` 分支的运行时数据库是 SQLite：baseline 在 `data/db/migrations/0001_init_sqlite.sql`，由 `src/lib/db/migrate.ts` 在启动时执行；`prisma/schema.prisma` 只用于建模与 `migrate diff`。桌面版不再使用 `prisma migrate deploy` / seed。
 
 ---
 
@@ -244,9 +246,9 @@ python3 scripts/check_prisma.py
 
 ---
 
-## 10. 下一步
+## 10. 与单机版的关系
 
-- 接 M0 骨架：上传商品 → AI 识图描述 → 选卖点 → AI 视觉策略 → AI 逐图内容 → 预览 5 个主图位 + 8–12 屏详情；
-- 把 AI 视觉策略接进 `Plan.strategyJson`，把全局视觉接进 `Suite.styleJson`，并补 `PromptDoc` 编译；
-- 用 `prisma migrate dev` 生成首个 migration，替换开发期的 `db push`；
-- 用 3 个基准商品（工业/食品/服饰）跑模板测试台，验证“同商品换品类，输出真的不同”。
+- 本目录是**只读资源**：安装包内位于 `resources/data`，桌面版通过 `assetsRoot` 读取；
+- 可写数据（DB/上传图/任务/账单/配置/日志/备份）在用户数据目录，不在本目录；
+- 安装包只带 `manifest.json`、`category-packs/`、`templates/`、`platform-rules/`、`schemas/`、`db/migrations/`、`README.md`；
+- 修改数据文件后运行 `python3 scripts/validate_data.py --write-manifest`，否则加载器会因 sha256 不一致拒绝启动。

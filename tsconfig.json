@@ -14,6 +14,6 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "server/**/*.ts", "prisma/**/*.ts", "tests/**/*.ts"],
+  "include": ["src/**/*.ts", "server/**/*.ts", "electron/**/*.ts", "tests/**/*.ts"],
   "exclude": ["node_modules"]
 }

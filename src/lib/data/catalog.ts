@@ -24,7 +24,12 @@ import {
   type Template,
 } from './schemas.js';
 
-export const DEFAULT_DATA_DIR = path.resolve(process.cwd(), 'data');
+import { getRuntimePaths } from '../runtime/paths.js';
+
+/** 资源目录（品类包/模板/规则/schemas/manifest）在调用时解析，不固化 cwd。 */
+export function defaultCatalogDir(): string {
+  return getRuntimePaths().assetsRoot;
+}
 
 export interface LoadedCategoryPack {
   entry: ManifestCategory;
@@ -136,7 +141,7 @@ function assertManifestCounts(loaded: LoadedCategoryPack): string[] {
   return issues;
 }
 
-export async function loadCatalog(dataDir = process.env.ECOM_DATA_DIR ?? DEFAULT_DATA_DIR): Promise<Catalog> {
+export async function loadCatalog(dataDir = defaultCatalogDir()): Promise<Catalog> {
   const root = path.resolve(dataDir);
   const manifestFile = resolveInsideRoot(root, 'manifest.json');
   const manifestRead = await readJsonFile(manifestFile, 'manifest');

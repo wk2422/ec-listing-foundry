@@ -1,6 +1,8 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { getRuntimePaths } from '../runtime/paths.js';
+
 import { DEFAULT_USD_TO_CNY, normalizeUsdCnyRate } from './pricing.js';
 
 export interface ExchangeRateSnapshot {
@@ -14,7 +16,9 @@ export interface ExchangeRateSnapshot {
   remoteUpdatedAt?: string;
 }
 
-const RATE_FILE = path.resolve(process.cwd(), 'data', 'billing', 'usd-cny-rate.json');
+function rateFile(): string {
+  return path.join(getRuntimePaths().billingDir, 'usd-cny-rate.json');
+}
 const RATE_URL = 'https://open.er-api.com/v6/latest/USD';
 const FETCH_TIMEOUT_MS = 6000;
 const RETRY_COOLDOWN_MS = 30 * 60 * 1000;
@@ -22,6 +26,7 @@ const RETRY_COOLDOWN_MS = 30 * 60 * 1000;
 let cache: ExchangeRateSnapshot | null = null;
 let loaded = false;
 let nextRetryAt = 0;
+let refreshing: Promise<void> | null = null;
 
 function shanghaiDate(date = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', {
@@ -45,7 +50,7 @@ function fallbackSnapshot(date: string): ExchangeRateSnapshot {
 
 async function readCache(): Promise<ExchangeRateSnapshot | null> {
   try {
-    const parsed = JSON.parse(await readFile(RATE_FILE, 'utf8')) as Partial<ExchangeRateSnapshot>;
+    const parsed = JSON.parse(await readFile(rateFile(), 'utf8')) as Partial<ExchangeRateSnapshot>;
     const rate = Number(parsed.rate);
     if (parsed.base !== 'USD' || parsed.quote !== 'CNY' || !Number.isFinite(rate) || rate <= 0) return null;
     if (typeof parsed.date !== 'string' || !parsed.date) return null;
@@ -65,8 +70,9 @@ async function readCache(): Promise<ExchangeRateSnapshot | null> {
 
 async function saveCache(snapshot: ExchangeRateSnapshot): Promise<void> {
   try {
-    await mkdir(path.dirname(RATE_FILE), { recursive: true });
-    await writeFile(RATE_FILE, JSON.stringify(snapshot, null, 2), 'utf8');
+    const file = rateFile();
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(snapshot, null, 2), 'utf8');
   } catch {
     // 汇率缓存写入失败不影响账单计算
   }
@@ -129,16 +135,27 @@ export async function getUsdCnyRate(): Promise<ExchangeRateSnapshot> {
     }
   }
 
-  if (cache?.date === today) return cache;
-  if (Date.now() < nextRetryAt) return cache ?? fallbackSnapshot(today);
-
-  const fetched = await fetchRate();
-  if (fetched) {
-    cache = fetched;
-    await saveCache(fetched);
-    return fetched;
+  if (cache?.date === today && cache.source !== 'default') return cache;
+  if (Date.now() >= nextRetryAt) {
+    // 无网络/汇率站慢时不能阻塞首屏：先返回缓存或默认值，后台刷新。
+    refreshInBackground();
   }
-
-  nextRetryAt = Date.now() + RETRY_COOLDOWN_MS;
   return cache ?? fallbackSnapshot(today);
+}
+
+function refreshInBackground(): void {
+  if (refreshing) return;
+  refreshing = (async () => {
+    const fetched = await fetchRate();
+    if (fetched) {
+      cache = fetched;
+      await saveCache(fetched);
+      return;
+    }
+    nextRetryAt = Date.now() + RETRY_COOLDOWN_MS;
+  })()
+    .catch(() => undefined)
+    .finally(() => {
+      refreshing = null;
+    });
 }

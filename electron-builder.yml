@@ -1,0 +1,62 @@
+appId: com.listingfoundry.desktop
+productName: ListingFoundry
+executableName: ListingFoundry
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+copyright: Copyright © 2026 ListingFoundry
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - web/**/*
+  - package.json
+
+extraResources:
+  - from: build-resources/data
+    to: data
+    filter:
+      - manifest.json
+      - category-packs/**
+      - templates/**
+      - platform-rules/**
+      - schemas/**
+      - db/**
+      - README.md
+
+asar: true
+npmRebuild: false
+compression: normal
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: build/icon.ico
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 套图工坊
+  deleteAppDataOnUninstall: false
+  runAfterFinish: true
+
+linux:
+  target:
+    - deb
+    - tar.gz
+  category: Graphics
+  icon: build/icons
+  maintainer: wk2422
+  synopsis: 套图工坊 · ListingFoundry
+  description: 单机版电商套图工作台：商品识图、卖点、视觉策略、提示词与生图。
+  desktop:
+    entry:
+      Name: 套图工坊
+      Comment: 电商主图与详情页工作台
+      Categories: Graphics;Utility;

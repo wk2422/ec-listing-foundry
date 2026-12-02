@@ -2,6 +2,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+import { getRuntimePaths } from '../runtime/paths.js';
+
 import type { LlmProvider } from '../llm/types.js';
 
 export interface TextUsageEntry {
@@ -17,7 +19,10 @@ interface BillingContext {
   billingId?: string;
 }
 
-const BILLING_DIR = path.resolve(process.cwd(), 'data', 'billing');
+/** 账单目录随数据目录变化，必须调用时解析。 */
+function billingDir(): string {
+  return getRuntimePaths().billingDir;
+}
 const context = new AsyncLocalStorage<BillingContext>();
 const writeLocks = new Map<string, Promise<void>>();
 
@@ -38,7 +43,7 @@ export function getBillingId(): string | undefined {
 }
 
 function ledgerPath(billingId: string): string {
-  return path.join(BILLING_DIR, `${billingId}.json`);
+  return path.join(billingDir(), `${billingId}.json`);
 }
 
 export async function readTextUsage(billingId: string | undefined): Promise<TextUsageEntry[]> {
@@ -60,7 +65,7 @@ export async function readTextUsage(billingId: string | undefined): Promise<Text
 async function appendTextUsage(billingId: string, entry: TextUsageEntry): Promise<void> {
   const entries = await readTextUsage(billingId);
   entries.push(entry);
-  await mkdir(BILLING_DIR, { recursive: true });
+  await mkdir(billingDir(), { recursive: true });
   await writeFile(
     ledgerPath(billingId),
     JSON.stringify({ billingId, entries }, null, 2),

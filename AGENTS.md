@@ -59,3 +59,54 @@
 5. 确认没有新增 `provider.id === ...` 业务分支
 6. 确认没有把密钥写入非 `.env` 文件
 7. 确认没有重新引入事实层、固定候选库或固定品类视觉规范
+
+## 9. 单机版（electron 分支）附加约束
+
+### 9.1 路径
+
+- 数据/资源路径唯一出口是 `src/lib/runtime/paths.ts`；`server/app.ts` 与 `src/lib/*` 不得再出现 `process.cwd()`（CLI 入口 `server/index.ts`、`src/lib/runtime/`、`src/lib/db/` 例外）。
+- 桌面版由 Electron 主进程**显式传入** `dataRoot` / `assetsRoot`，不读取 `ECOM_DATA_DIR` / `ECOM_ASSETS_DIR`；这两个变量只保留给 CLI/dev 与测试。
+- `dataRoot` 可写：DB / uploads / jobs / billing / config / logs / backups；`assetsRoot` 只读：品类包 / 模板 / 规则 / schemas / manifest / db migrations。两者必须同时传，只传一个会回退到同一目录。
+
+### 9.2 SQLite
+
+- `node:sqlite` 与 SQL 只允许出现在 `src/lib/db/`；业务层只调用 repository（`persist.ts` / `app-config.ts` / `backup.ts`）。
+- 迁移文件在 `data/db/migrations/*.sql`，运行时由 `src/lib/db/migrate.ts` 执行；迁移前 `VACUUM INTO` 备份，失败回滚，**不得静默建空库**。
+- Schema 改动流程：改 `prisma/schema.prisma` → `DATABASE_URL="file:./dev.db" pnpm prisma migrate diff ...` → 新增 `000N_*.sql`。Prisma 只做开发期建模，运行时不得 import `@prisma/client`。
+- `String[]` 用 TEXT JSON（`encodeList` / `decodeList`）；SQLite 不接受 boolean 绑定，用 0/1。
+
+### 9.3 Electron 边界
+
+- 只有 `electron/` 可以 `import 'electron'`；`server/` 与 `src/lib/` 不感知 Electron，桌面能力通过 `StartServerOptions.desktop` 回调注入。
+- 页面继续走同源 HTTP + SSE，保持 `contextIsolation` / `sandbox` / `nodeIntegration:false`，不引入 preload 直连。
+- 桌面版只监听 `127.0.0.1:<持久端口>`；`/api/*` 与 `/uploads/*` 必须校验一次性 token；token 不落盘、不写日志。
+- 数据目录迁移：先写 `appRoot/relocation.json`，重启后在服务启动前执行；指针 `data-location.json` 最后原子写；旧目录改名保留，失败不得改指针。
+
+### 9.4 配置、密钥与备份
+
+- 配置读取顺序：DB `app_configs` → `config/*.enc` → 环境变量 → 默认值；保存时 DB 成功即完成，DB 失败才写本地加密文件，并在 `storage` 字段体现。
+- 密钥优先 `safeStorage`（Windows DPAPI / Linux keyring），不可用才回退 `config/.secret`（0600）；明文密钥不得进 DB、日志、备份。
+- 系统设置保存网络代理后，`getRuntimeModelEnv()` 负责注入/删除 `ECOM_LLM_PROXY` / `ECOM_IMAGE_PROXY`；直连必须删除旧变量，代理失败明确报错，不静默直连。
+- 导出备份只含 DB（清空 `app_configs`）+ jobs + billing；uploads/config/logs/profile/backups 不纳入，manifest 标注 `configStripped: true`。
+- 恢复备份必须先关闭服务与 SQLite 连接；先校验 manifest/sha256/integrity/schema 版本，再把当前库快照到 `backups/pre-restore-*.db`，旧 `jobs/billing/config` 改名保留，config 不随备份恢复；全部成功后写 `.restore-pending.json`，首启提示后删除。
+- 恢复后缺上传图导致的任务不得静默续跑：用 `planJobResume()` 标记 `blocked` 并提示重新上传。
+- 生成前用 `src/lib/storage/space.ts` 检查 dataRoot 剩余空间（至少 512MB），不足返回 507，不阻塞 CLI 之外的启动。
+
+### 9.5 测试与提交前检查
+
+新增/必须保持通过的测试：
+
+- `tests/runtime-paths.test.ts`、`tests/db-migrate.test.ts`、`tests/db-sqlite.test.ts`；
+- `tests/server-start.test.ts`、`tests/network-config.test.ts`、`tests/model-config-db.test.ts`；
+- `tests/data-dir.test.ts`、`tests/backup.test.ts`、`tests/backup-restore.test.ts`；
+- `tests/storage-space.test.ts`、`tests/job-resume.test.ts`；
+- `tests/conventions.test.ts` 静态检查：业务层 `process.cwd()`、`node:sqlite` 越界、`@prisma/client` 进入运行时、`PROXY_*`/`TASK_*` 越权读取。
+
+提交前：
+
+1. `node --check web/app.js`
+2. `tsc --noEmit`
+3. `tsx --test tests/*.test.ts`
+4. `python3 scripts/validate_data.py`
+5. `pnpm build:desktop`（确认 bundle 含 `node:sqlite`、不含 `better-sqlite3` / `@prisma/client`）
+6. 确认没有新增 `provider.id === ...`、`process.cwd()`、明文密钥或 SQL 越界

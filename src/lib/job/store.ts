@@ -21,12 +21,37 @@ export interface JobRecord {
   model?: string;
   /** 前端工作流账单号；文本模型用量通过它关联到本任务。 */
   billingId?: string;
-  status: 'running' | 'succeeded' | 'partial' | 'failed';
+  status: 'running' | 'succeeded' | 'partial' | 'failed' | 'blocked';
   createdAt: number;
   updatedAt?: number;
   /** 完整编译产物，用于中断后续跑未完成图位。 */
   compiled?: CompileResult;
+  /** 创建任务时使用的参考图数量；参考图是浏览器内 data URL，重启后无法恢复。 */
+  referenceCount?: number;
+  /** 输入缺失等导致无法续跑的原因；由启动扫描写入，不删除记录。 */
+  resumeBlocked?: string;
   items: JobRecordItem[];
+}
+
+export interface ResumeDecision {
+  resume: boolean;
+  reason?: string;
+}
+
+/**
+ * 判断中断任务能否续跑（方案 §6.6.1）：
+ * 参考图只存在于浏览器内存，重启后已丢失，继续跑会静默改变出图依据，
+ * 因此标记为“输入缺失，无法续跑”，让用户重新上传后重新生成。
+ */
+export function planJobResume(record: JobRecord): ResumeDecision {
+  if (record.status !== 'running' || !record.compiled) return { resume: false };
+  if ((record.referenceCount ?? 0) > 0) {
+    return {
+      resume: false,
+      reason: '任务使用了参考图，但输入图只保存在浏览器里，重启后无法恢复；请重新上传商品图后重新生成。',
+    };
+  }
+  return { resume: true };
 }
 
 /** 把任务记录写入磁盘（每个任务一个 JSON 文件）。 */

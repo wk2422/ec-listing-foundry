@@ -1,5 +1,5 @@
 // 电商套图生成工具 · Prisma Schema
-// 目标：PostgreSQL 16+ / Prisma 6.x
+// 目标：SQLite（Electron 桌面版运行时）；Prisma 仅开发期建模与生成 baseline
 // 设计要点：
 // 1. 模板、品类包、平台规则全部版本化，生成任务只引用具体版本；
 // 2. StrategyDoc / PromptDoc / CopyDoc 分离，支持只改文案或只重生图；
@@ -11,7 +11,7 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
+  provider = "sqlite"
   url      = env("DATABASE_URL")
 }
 
@@ -192,7 +192,7 @@ model SellingPoint {
   productId   String
   text        String
   dimension   String
-  evidenceIds String[] @default([])
+  evidenceIds String   @default("[]")
   source      String   @default("ai") // ai / user / image
   confidence  Float?
   risk        String?  // none / no_evidence / compliance / conflict
@@ -253,7 +253,7 @@ model Template {
   ownerId          String?
   name             String
   categoryKey      String
-  platformKeys     String[]       @default([])
+  platformKeys     String         @default("[]")
   status           TemplateStatus @default(DRAFT)
   currentVersionId String?        @unique
   deletedAt        DateTime?
@@ -425,7 +425,7 @@ model GenerationJob {
   total         Int       @default(0)
   done          Int       @default(0)
   failed        Int       @default(0)
-  costEstimate  Decimal?  @db.Decimal(12, 4)
+  costEstimate  Decimal?
   provider      String?
   createdAt     DateTime  @default(now())
   startedAt     DateTime?
@@ -456,7 +456,7 @@ model GenerationItem {
   assetId      String?
   errorCode    String?
   errorMessage String?
-  cost         Decimal?   @db.Decimal(12, 4)
+  cost         Decimal?
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
@@ -520,7 +520,7 @@ model CostLedger {
   inputTokens  Int?
   outputTokens Int?
   imageCount   Int?
-  amount       Decimal  @db.Decimal(12, 4)
+  amount       Decimal
   createdAt    DateTime @default(now())
 
   job  GenerationJob?  @relation(fields: [jobId], references: [id], onDelete: SetNull)

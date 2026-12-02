@@ -1,6 +1,11 @@
+/**
+ * 业务数据落库（SQLite repository）。
+ *
+ * 对外签名与 Prisma 版保持一致，server/index.ts 不需要感知存储实现。
+ * 所有 SQL 只允许出现在 src/lib/db/ 内；本文件是持久化边界。
+ * 写库失败由调用方 try/catch 记录，不阻断主流程（方案 §6.4/§6.7）。
+ */
 import { createHash } from 'node:crypto';
-
-import { PrismaClient, type Prisma } from '@prisma/client';
 
 import { buildSnapshot } from '../compile/snapshot.js';
 import { PROMPT_VERSION } from '../compile/prompt.js';
@@ -15,7 +20,9 @@ import type {
   VisualStrategy,
 } from '../workflow/schemas.js';
 
-export const prisma = new PrismaClient();
+import { bool, encodeJson, encodeList, nullable } from './json.js';
+import { getDb, transaction } from './driver.js';
+import { newId, nowIso } from './ids.js';
 
 function packStatus(value: string): 'DRAFT' | 'ACTIVE' | 'ARCHIVED' {
   if (value === 'archived') return 'ARCHIVED';
@@ -32,18 +39,26 @@ export async function persistProduct(input: {
   promoText?: string;
   rawInput?: unknown;
 }): Promise<string> {
-  const product = await prisma.product.create({
-    data: {
-      name: input.name,
-      categoryKey: input.categoryKey,
-      platformKey: input.platformKey,
-      priceText: input.priceText,
-      promoText: input.promoText,
-      rawInput: (input.rawInput as Prisma.InputJsonValue) ?? undefined,
-      status: 'READY',
-    },
-  });
-  return product.id;
+  const id = newId();
+  const now = nowIso();
+  getDb()
+    .prepare(
+      `INSERT INTO products
+        (id, name, categoryKey, platformKey, language, priceText, promoText, rawInput, status, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, 'zh-CN', ?, ?, ?, 'READY', ?, ?)`,
+    )
+    .run(
+      id,
+      input.name,
+      input.categoryKey,
+      input.platformKey,
+      nullable(input.priceText),
+      nullable(input.promoText),
+      encodeJson(input.rawInput),
+      now,
+      now,
+    );
+  return id;
 }
 
 export interface SellingPointInput {
@@ -56,98 +71,120 @@ export interface SellingPointInput {
   sort?: number;
 }
 
-/** 保存卖点候选（含选择与排序）。 */
+/** 保存卖点候选（含选择与排序），同一事务写入。 */
 export async function persistSellingPoints(productId: string, selling: SellingPointInput[]): Promise<void> {
-  await prisma.sellingPoint.createMany({
-    data: selling.map((point, index) => ({
-      productId,
-      text: point.text,
-      dimension: point.dimension,
-      evidenceIds: point.evidenceIds,
-      source: 'ai',
-      confidence: point.confidence,
-      risk: point.risk,
-      selected: point.selected ?? false,
-      sort: point.sort ?? index,
-    })),
+  if (!selling.length) return;
+  transaction(() => {
+    const statement = getDb().prepare(
+      `INSERT INTO selling_points
+        (id, productId, text, dimension, evidenceIds, source, confidence, risk, selected, sort, createdAt)
+       VALUES (?, ?, ?, ?, ?, 'ai', ?, ?, ?, ?, ?)`,
+    );
+    const now = nowIso();
+    selling.forEach((point, index) => {
+      statement.run(
+        newId(),
+        productId,
+        point.text,
+        point.dimension,
+        encodeList(point.evidenceIds),
+        nullable(point.confidence),
+        nullable(point.risk),
+        bool(point.selected ?? false),
+        point.sort ?? index,
+        now,
+      );
+    });
   });
 }
 
-async function upsertCategoryPack(catalog: Catalog, key: string): Promise<string> {
+function upsertCategoryPack(catalog: Catalog, key: string): string {
   const loaded = catalog.categoryPacks.get(key);
   if (!loaded) throw new Error(`未知品类包：${key}`);
   const { entry, pack } = loaded;
-  const row = await prisma.categoryPack.upsert({
-    where: { key_version: { key, version: entry.version } },
-    update: { configJson: pack as Prisma.InputJsonValue, name: entry.name, status: packStatus(entry.status) },
-    create: {
+  const now = nowIso();
+  const row = getDb()
+    .prepare(
+      `INSERT INTO category_packs
+        (id, key, name, configJson, version, status, maturity, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(key, version) DO UPDATE SET
+         name = excluded.name,
+         configJson = excluded.configJson,
+         status = excluded.status,
+         maturity = excluded.maturity,
+         updatedAt = excluded.updatedAt
+       RETURNING id`,
+    )
+    .get(
+      newId(),
       key,
-      name: entry.name,
-      version: entry.version,
-      configJson: pack as Prisma.InputJsonValue,
-      status: packStatus(entry.status),
-      maturity: entry.maturity,
-    },
-  });
-  return row.id;
+      entry.name,
+      encodeJson(pack),
+      entry.version,
+      packStatus(entry.status),
+      nullable(entry.maturity),
+      now,
+      now,
+    );
+  return String(row?.id ?? '');
 }
 
-async function upsertPlatformRule(catalog: Catalog, key: string): Promise<string> {
+function upsertPlatformRule(catalog: Catalog, key: string): string {
   const loaded = catalog.platformRules.get(key);
   if (!loaded) throw new Error(`未知平台规则：${key}`);
   const { entry, rule } = loaded;
-  const row = await prisma.platformRule.upsert({
-    where: { key_version: { key, version: entry.version } },
-    update: { configJson: rule as Prisma.InputJsonValue, name: entry.name },
-    create: {
-      key,
-      name: entry.name,
-      version: entry.version,
-      configJson: rule as Prisma.InputJsonValue,
-      status: 'ACTIVE',
-    },
-  });
-  return row.id;
+  const now = nowIso();
+  const row = getDb()
+    .prepare(
+      `INSERT INTO platform_rules
+        (id, key, name, configJson, version, status, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+       ON CONFLICT(key, version) DO UPDATE SET
+         name = excluded.name,
+         configJson = excluded.configJson,
+         updatedAt = excluded.updatedAt
+       RETURNING id`,
+    )
+    .get(newId(), key, entry.name, encodeJson(rule), entry.version, now, now);
+  return String(row?.id ?? '');
 }
 
-async function upsertTemplate(catalog: Catalog, templateId: string): Promise<string> {
+function upsertTemplate(catalog: Catalog, templateId: string): string {
   const loaded = catalog.templates.get(templateId);
   if (!loaded) throw new Error(`未知模板：${templateId}`);
   const { entry, template } = loaded;
+  const now = nowIso();
 
   // 模板 id 跨环境稳定；每次生成只复用版本，不能新建模板，否则会不断产生重复行。
-  await prisma.template.upsert({
-    where: { id: templateId },
-    update: {
-      name: entry.name,
-      categoryKey: entry.categoryKey,
-      platformKeys: [],
-      status: 'ACTIVE',
-    },
-    create: {
-      id: templateId,
-      name: entry.name,
-      categoryKey: entry.categoryKey,
-      platformKeys: [],
-      status: 'ACTIVE',
-    },
-  });
+  getDb()
+    .prepare(
+      `INSERT INTO templates
+        (id, name, categoryKey, platformKeys, status, createdAt, updatedAt)
+       VALUES (?, ?, ?, '[]', 'ACTIVE', ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         categoryKey = excluded.categoryKey,
+         platformKeys = '[]',
+         status = 'ACTIVE',
+         updatedAt = excluded.updatedAt`,
+    )
+    .run(templateId, entry.name, entry.categoryKey, now, now);
 
-  const version = await prisma.templateVersion.upsert({
-    where: { templateId_version: { templateId, version: entry.version } },
-    update: { configJson: template as Prisma.InputJsonValue },
-    create: {
-      templateId,
-      version: entry.version,
-      configJson: template as Prisma.InputJsonValue,
-    },
-  });
+  const version = getDb()
+    .prepare(
+      `INSERT INTO template_versions (id, templateId, version, configJson, createdAt)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(templateId, version) DO UPDATE SET configJson = excluded.configJson
+       RETURNING id`,
+    )
+    .get(newId(), templateId, entry.version, encodeJson(template), now);
 
-  await prisma.template.update({
-    where: { id: templateId },
-    data: { currentVersionId: version.id },
-  });
-  return version.id;
+  const versionId = String(version?.id ?? '');
+  getDb()
+    .prepare('UPDATE templates SET currentVersionId = ?, updatedAt = ? WHERE id = ?')
+    .run(versionId, now, templateId);
+  return versionId;
 }
 
 export interface SuiteResult {
@@ -176,10 +213,6 @@ export async function persistSuite(input: {
   issues: string[];
   provider?: { id: string; model?: string | null } | null;
 }): Promise<SuiteResult> {
-  const categoryPackId = await upsertCategoryPack(input.catalog, input.request.categoryKey);
-  const platformRuleId = await upsertPlatformRule(input.catalog, input.request.platformKey);
-  const templateVersionId = await upsertTemplate(input.catalog, input.request.templateId);
-
   const snapshot = buildSnapshot({
     brief: input.brief,
     templateId: input.request.templateId,
@@ -193,53 +226,69 @@ export async function persistSuite(input: {
     provider: input.provider ?? null,
   });
   const contentByKey = new Map(input.contents.map((content) => [content.unitKey, content]));
-
-  const suite = await prisma.suite.create({
-    data: {
-      productId: input.productId,
-      templateVersionId,
-      categoryPackId,
-      platformRuleId,
-      name: input.request.name,
-      styleJson: input.compiled.globalVisual as unknown as Prisma.InputJsonValue,
-      snapshotJson: snapshot as unknown as Prisma.InputJsonValue,
-      status: 'READY',
-    },
-  });
-
-  await prisma.plan.createMany({
-    data: [
-      {
-        suiteId: suite.id,
-        kind: 'MAIN',
-        strategyJson: {
-          strategy: input.strategy,
-          plan: input.plan.main,
-        } as unknown as Prisma.InputJsonValue,
-      },
-      {
-        suiteId: suite.id,
-        kind: 'DETAIL',
-        strategyJson: {
-          strategy: input.strategy,
-          plan: input.plan.detail,
-        } as unknown as Prisma.InputJsonValue,
-      },
-    ],
-  });
-
+  const now = nowIso();
+  const suiteId = newId();
   const promptDocIdByUnitKey = new Map<string, string>();
-  for (const prompt of input.compiled.prompts) {
-    const doc = await prisma.promptDoc.create({
-      data: {
-        suiteId: suite.id,
-        unitKey: prompt.unitKey,
-        role: prompt.role,
-        tier: 'core',
-        kind: prompt.kind === 'main' ? 'MAIN' : 'DETAIL',
-        prompt: prompt.prompt,
-        negativePrompt: prompt.negativePrompt,
-        paramsJson: {
+
+  transaction(() => {
+    const categoryPackId = upsertCategoryPack(input.catalog, input.request.categoryKey);
+    const platformRuleId = upsertPlatformRule(input.catalog, input.request.platformKey);
+    const templateVersionId = upsertTemplate(input.catalog, input.request.templateId);
+
+    getDb()
+      .prepare(
+        `INSERT INTO suites
+          (id, productId, templateVersionId, categoryPackId, platformRuleId, name, styleJson, snapshotJson, status, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'READY', ?, ?)`,
+      )
+      .run(
+        suiteId,
+        input.productId,
+        templateVersionId,
+        categoryPackId,
+        platformRuleId,
+        input.request.name,
+        encodeJson(input.compiled.globalVisual),
+        encodeJson(snapshot),
+        now,
+        now,
+      );
+
+    const planStatement = getDb().prepare(
+      `INSERT INTO plans (id, suiteId, kind, version, strategyJson, createdAt) VALUES (?, ?, ?, 1, ?, ?)`,
+    );
+    planStatement.run(
+      newId(),
+      suiteId,
+      'MAIN',
+      encodeJson({ strategy: input.strategy, plan: input.plan.main }),
+      now,
+    );
+    planStatement.run(
+      newId(),
+      suiteId,
+      'DETAIL',
+      encodeJson({ strategy: input.strategy, plan: input.plan.detail }),
+      now,
+    );
+
+    const promptStatement = getDb().prepare(
+      `INSERT INTO prompt_docs
+        (id, suiteId, unitKey, role, tier, kind, prompt, negativePrompt, paramsJson,
+         templateVersionId, compilerVersion, promptHash, createdAt)
+       VALUES (?, ?, ?, ?, 'core', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const prompt of input.compiled.prompts) {
+      const docId = newId();
+      promptStatement.run(
+        docId,
+        suiteId,
+        prompt.unitKey,
+        prompt.role,
+        prompt.kind === 'main' ? 'MAIN' : 'DETAIL',
+        prompt.prompt,
+        nullable(prompt.negativePrompt),
+        encodeJson({
           source: prompt.source,
           sellingPoint: prompt.sellingPoint,
           focus: prompt.focus,
@@ -249,63 +298,84 @@ export async function persistSuite(input: {
           mode: snapshot.mode,
           provider: snapshot.provider,
           validation: { passed: snapshot.validation.passed },
-        } as unknown as Prisma.InputJsonValue,
-        promptHash: prompt.promptHash,
+        }),
         templateVersionId,
-        compilerVersion: PROMPT_VERSION,
-      },
-    });
-    promptDocIdByUnitKey.set(prompt.unitKey, doc.id);
-  }
+        PROMPT_VERSION,
+        prompt.promptHash,
+        now,
+      );
+      promptDocIdByUnitKey.set(prompt.unitKey, docId);
+    }
 
-  for (const copy of input.compiled.copies) {
-    await prisma.copyDoc.create({
-      data: {
-        suiteId: suite.id,
-        unitKey: copy.unitKey,
-        role: copy.role,
-        headline: copy.headline,
-        subhead: copy.subhead,
-        bulletsJson: copy.bullets as Prisma.InputJsonValue,
-        cta: copy.cta,
-        priceText: copy.price,
-      },
-    });
-  }
+    const copyStatement = getDb().prepare(
+      `INSERT INTO copy_docs
+        (id, suiteId, unitKey, role, version, headline, subhead, bulletsJson, cta, priceText, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const copy of input.compiled.copies) {
+      copyStatement.run(
+        newId(),
+        suiteId,
+        copy.unitKey,
+        copy.role,
+        nullable(copy.headline),
+        nullable(copy.subhead),
+        encodeJson(copy.bullets),
+        nullable(copy.cta),
+        nullable(copy.price),
+        now,
+        now,
+      );
+    }
 
-  const marketing = input.compiled.marketing;
-  await prisma.marketingCopy.create({
-    data: {
-      suiteId: suite.id,
-      title: marketing.title,
-      shortDescription: marketing.shortDescription,
-      bulletsJson: marketing.bullets as Prisma.InputJsonValue,
-      detailIntro: marketing.detailIntro,
-      keywordsJson: marketing.keywords as Prisma.InputJsonValue,
-      promo: marketing.promo,
-      tone: marketing.tone,
-      complianceJson: marketing.compliance as Prisma.InputJsonValue,
-    },
+    const marketing = input.compiled.marketing;
+    getDb()
+      .prepare(
+        `INSERT INTO marketing_copies
+          (id, suiteId, title, shortDescription, bulletsJson, detailIntro, keywordsJson,
+           promo, tone, complianceJson, createdAt, updatedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        newId(),
+        suiteId,
+        marketing.title,
+        nullable(marketing.shortDescription),
+        encodeJson(marketing.bullets),
+        nullable(marketing.detailIntro),
+        encodeJson(marketing.keywords),
+        nullable(marketing.promo),
+        nullable(marketing.tone),
+        encodeJson(marketing.compliance),
+        now,
+        now,
+      );
   });
 
-  return { suiteId: suite.id, promptDocIdByUnitKey };
+  return { suiteId, promptDocIdByUnitKey };
 }
 
 /** 结果页重新生成营销文案后回写落库套图；没有对应记录时静默跳过。 */
 export async function updateMarketingCopy(suiteId: string, marketing: MarketingCopyDoc): Promise<void> {
-  await prisma.marketingCopy.updateMany({
-    where: { suiteId },
-    data: {
-      title: marketing.title,
-      shortDescription: marketing.shortDescription,
-      bulletsJson: marketing.bullets as Prisma.InputJsonValue,
-      detailIntro: marketing.detailIntro,
-      keywordsJson: marketing.keywords as Prisma.InputJsonValue,
-      promo: marketing.promo,
-      tone: marketing.tone,
-      complianceJson: marketing.compliance as unknown as Prisma.InputJsonValue,
-    },
-  });
+  getDb()
+    .prepare(
+      `UPDATE marketing_copies SET
+         title = ?, shortDescription = ?, bulletsJson = ?, detailIntro = ?, keywordsJson = ?,
+         promo = ?, tone = ?, complianceJson = ?, updatedAt = ?
+       WHERE suiteId = ?`,
+    )
+    .run(
+      marketing.title,
+      nullable(marketing.shortDescription),
+      encodeJson(marketing.bullets),
+      nullable(marketing.detailIntro),
+      encodeJson(marketing.keywords),
+      nullable(marketing.promo),
+      nullable(marketing.tone),
+      encodeJson(marketing.compliance),
+      nowIso(),
+      suiteId,
+    );
 }
 
 /** 用户在提示词预览里手改后，用最终文本重算哈希并回写，避免哈希与内容不一致。 */
@@ -313,19 +383,15 @@ export async function updatePromptDocs(
   suiteId: string,
   prompts: Array<{ unitKey: string; ratio: string; prompt: string; negativePrompt: string }>,
 ): Promise<void> {
+  const statement = getDb().prepare(
+    `UPDATE prompt_docs SET prompt = ?, negativePrompt = ?, promptHash = ?, compilerVersion = ?
+     WHERE suiteId = ? AND unitKey = ?`,
+  );
   for (const prompt of prompts) {
     const promptHash = createHash('sha256')
       .update([prompt.unitKey, prompt.ratio, prompt.prompt, prompt.negativePrompt].join('\n'))
       .digest('hex');
-    await prisma.promptDoc.updateMany({
-      where: { suiteId, unitKey: prompt.unitKey },
-      data: {
-        prompt: prompt.prompt,
-        negativePrompt: prompt.negativePrompt,
-        promptHash,
-        compilerVersion: PROMPT_VERSION,
-      },
-    });
+    statement.run(prompt.prompt, prompt.negativePrompt, promptHash, PROMPT_VERSION, suiteId, prompt.unitKey);
   }
 }
 
@@ -349,52 +415,52 @@ export async function persistGenerationJob(input: {
   failed: number;
   items: GenerationItemResult[];
 }): Promise<void> {
-  const jobStatus = input.status === 'SUCCEEDED' ? 'SUCCEEDED' : input.status === 'PARTIAL' ? 'PARTIAL' : 'FAILED';
+  const now = nowIso();
+  transaction(() => {
+    getDb()
+      .prepare(
+        `INSERT INTO generation_jobs
+          (id, suiteId, status, total, done, failed, provider, createdAt, startedAt, finishedAt)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(input.jobId, input.suiteId, input.status, input.total, input.done, input.failed, input.provider, now, now, now);
 
-  await prisma.generationJob.create({
-    data: {
-      id: input.jobId,
-      suiteId: input.suiteId,
-      status: jobStatus,
-      total: input.total,
-      done: input.done,
-      failed: input.failed,
-      provider: input.provider,
-      startedAt: new Date(),
-      finishedAt: new Date(),
-    },
-  });
+    const assetStatement = getDb().prepare(
+      `INSERT INTO assets (id, kind, storageKey, mime, createdAt) VALUES (?, 'GENERATED', ?, 'image/png', ?)
+       ON CONFLICT(storageKey) DO UPDATE SET kind = excluded.kind
+       RETURNING id`,
+    );
+    const promptDocStatement = getDb().prepare(
+      'SELECT id, promptHash FROM prompt_docs WHERE suiteId = ? AND unitKey = ? LIMIT 1',
+    );
+    const itemStatement = getDb().prepare(
+      `INSERT INTO generation_items
+        (id, jobId, suiteId, unitKey, role, tier, status, model, promptDocId, promptHash, assetId, errorMessage, createdAt, updatedAt)
+       VALUES (?, ?, ?, ?, ?, 'core', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
 
-  for (const item of input.items) {
-    let assetId: string | undefined;
-    if (item.image) {
-      const asset = await prisma.asset.create({
-        data: {
-          kind: 'GENERATED',
-          storageKey: item.image,
-          mime: 'image/png',
-        },
-      });
-      assetId = asset.id;
-    }
-    const promptDoc = await prisma.promptDoc.findFirst({
-      where: { suiteId: input.suiteId, unitKey: item.unitKey },
-      select: { id: true, promptHash: true },
-    });
-    await prisma.generationItem.create({
-      data: {
-        jobId: input.jobId,
-        suiteId: input.suiteId,
-        unitKey: item.unitKey,
-        role: item.role,
-        tier: 'core',
-        status: item.status,
-        promptDocId: promptDoc?.id,
-        promptHash: promptDoc?.promptHash,
-        model: input.model ?? input.provider,
+    for (const item of input.items) {
+      let assetId: string | null = null;
+      if (item.image) {
+        const asset = assetStatement.get(newId(), item.image, now);
+        assetId = asset ? String(asset.id) : null;
+      }
+      const promptDoc = promptDocStatement.get(input.suiteId, item.unitKey);
+      itemStatement.run(
+        newId(),
+        input.jobId,
+        input.suiteId,
+        item.unitKey,
+        item.role,
+        item.status,
+        input.model ?? input.provider,
+        promptDoc ? String(promptDoc.id) : null,
+        promptDoc ? String(promptDoc.promptHash) : null,
         assetId,
-        errorMessage: item.error,
-      },
-    });
-  }
+        nullable(item.error),
+        now,
+        now,
+      );
+    }
+  });
 }

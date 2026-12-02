@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'"
+    />
+    <title>正在迁移数据目录</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+        background: #f7f7f8;
+        color: #1f2329;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        user-select: none;
+      }
+      strong {
+        font-size: 15px;
+      }
+      p {
+        margin: 0;
+        font-size: 12px;
+        color: #646a73;
+      }
+      .bar {
+        width: 260px;
+        height: 4px;
+        border-radius: 2px;
+        background: #e5e6eb;
+        overflow: hidden;
+        position: relative;
+      }
+      .bar::after {
+        content: '';
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 40%;
+        border-radius: 2px;
+        background: #3370ff;
+        animation: move 1.1s ease-in-out infinite;
+      }
+      @keyframes move {
+        0% {
+          left: -40%;
+        }
+        100% {
+          left: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <strong>正在迁移数据目录…</strong>
+    <div class="bar" role="progressbar" aria-label="迁移进度"></div>
+    <p>请勿关闭窗口或拔出磁盘；完成后会自动继续启动。</p>
+  </body>
+</html>

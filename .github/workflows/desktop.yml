@@ -1,0 +1,89 @@
+name: desktop
+
+on:
+  push:
+    branches:
+      - electron
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            target: win
+          - os: ubuntu-22.04
+            target: linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Tests
+        run: pnpm test
+
+      - name: Validate data (Linux)
+        if: matrix.target == 'linux'
+        run: python3 scripts/validate_data.py
+
+      - name: Validate data (Windows)
+        if: matrix.target == 'win'
+        run: python scripts/validate_data.py
+
+      - name: Build desktop bundle
+        run: pnpm build:desktop
+
+      - name: Package (Windows, unsigned)
+        if: matrix.target == 'win'
+        run: npx electron-builder --win --x64 --publish never
+
+      - name: Package (Linux)
+        if: matrix.target == 'linux'
+        run: npx electron-builder --linux --x64 --publish never
+
+      - name: Assert unsigned Windows artifact
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem release -Filter *.exe | Select-Object -First 1
+          $sig = Get-AuthenticodeSignature $exe.FullName
+          if ($sig.Status -ne 'NotSigned') {
+            throw "Expected unsigned artifact, got $($sig.Status)"
+          }
+
+      - name: SHA256SUMS
+        if: matrix.target == 'win'
+        shell: pwsh
+        run: |
+          Get-ChildItem release -File | Where-Object { $_.Extension -in '.exe', '.blockmap' } |
+            ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } |
+            Set-Content release/SHA256SUMS
+
+      - name: SHA256SUMS
+        if: matrix.target == 'linux'
+        shell: bash
+        run: |
+          cd release
+          sha256sum *.deb *.tar.gz > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ListingFoundry-${{ matrix.os }}
+          path: release/**
+          if-no-files-found: error

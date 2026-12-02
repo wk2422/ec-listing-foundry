@@ -164,4 +164,11 @@ data/uploads/
 data/jobs/
 data/billing/
 data/config/
+data/db/*.db
+data/db/*.db-*
+data/backups/
 .DS_Store
+
+# 桌面构建产物
+build-resources/
+release/

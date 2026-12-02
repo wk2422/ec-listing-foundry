@@ -100,6 +100,15 @@ const state = {
   modelConfigLoading: false,
   modelConfigSaving: false,
   modelConfigError: null,
+  systemInfo: null,
+  systemInfoLoading: false,
+  systemInfoError: null,
+  networkConfig: null,
+  networkConfigLoading: false,
+  networkConfigSaving: false,
+  networkConfigError: null,
+  networkTest: null,
+  networkTesting: false,
 };
 
 const SETTINGS_KEY = 'listingfoundry-settings-v1';
@@ -549,6 +558,176 @@ async function saveModelSettingsFromForm() {
   }
 }
 
+const NETWORK_SOURCE_LABEL = {
+  database: '数据库',
+  local: '本地加密文件',
+  env: '旧环境变量',
+  default: '未配置（直连）',
+};
+
+function formatBytes(value) {
+  const bytes = Number(value) || 0;
+  if (bytes <= 0) return '未知';
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
+function renderDataDirSettings() {
+  if (state.systemInfoLoading && !state.systemInfo) {
+    return '<p class="settings-note">正在读取数据目录…</p>';
+  }
+  if (state.systemInfoError) {
+    const desktopOnly = state.systemInfoError.code === 'DESKTOP_UNAVAILABLE';
+    return `<p class="settings-note">${esc(state.systemInfoError.message)}</p>
+      ${desktopOnly ? '' : '<button class="btn btn-sm" data-action="reload-system-info">重试</button>'}`;
+  }
+  if (!state.systemInfo) return '<p class="settings-note">暂无数据目录信息。</p>';
+  const info = state.systemInfo;
+  return `
+    <div class="model-source-row">
+      <span>当前目录：<b>${esc(info.path)}</b></span>
+      <span>${info.isCustom ? '自定义位置' : '默认位置'} · 剩余 ${esc(formatBytes(info.freeBytes))}</span>
+    </div>
+    <p class="settings-note">数据库、上传图、任务、账单、配置与日志都保存在这个目录。更改位置会先写入迁移标记，重启后在服务启动前复制并校验；旧目录改名保留，不会直接删除。</p>
+    <div class="model-save-row">
+      <button class="btn btn-sm" data-action="open-data-dir">打开目录</button>
+      <button class="btn btn-sm" data-action="change-data-dir">更改位置…</button>
+      <button class="btn btn-sm" data-action="reset-data-dir">恢复默认位置</button>
+      <button class="btn btn-sm" data-action="reload-system-info">刷新</button>
+    </div>`;
+}
+
+function renderNetworkSettings() {
+  if (state.networkConfigLoading && !state.networkConfig) {
+    return '<p class="settings-note">正在读取网络代理…</p>';
+  }
+  if (state.networkConfigError) {
+    return `<p class="settings-note">${esc(state.networkConfigError.message)}</p>
+      <button class="btn btn-sm" data-action="reload-network-settings">重试</button>`;
+  }
+  if (!state.networkConfig) return '<p class="settings-note">暂无网络代理配置。</p>';
+  const config = state.networkConfig;
+  const source = NETWORK_SOURCE_LABEL[config.source] ?? config.source;
+  const test = state.networkTest;
+  const testText = test
+    ? test.results.map((item) => `${item.reachable ? '✓' : '✗'} ${esc(item.target)}${item.error ? `（${esc(item.error)}）` : ''}`).join('　')
+    : '';
+  return `
+    <div class="model-source-row">
+      <span>配置来源：<b>${esc(source)}</b></span>
+      <span>${config.mode === 'manual' ? '手动 HTTP(S) 代理' : '直连'}</span>
+    </div>
+    <div class="settings-grid">
+      <label class="settings-field"><span>模式</span>
+        <select class="inp" data-network-mode>
+          <option value="direct" ${config.mode === 'direct' ? 'selected' : ''}>直连</option>
+          <option value="manual" ${config.mode === 'manual' ? 'selected' : ''}>手动 HTTP(S) 代理</option>
+        </select>
+      </label>
+      <label class="settings-field"><span>主机</span>
+        <input class="inp" data-network-host value="${esc(config.host)}" placeholder="127.0.0.1">
+      </label>
+      <label class="settings-field"><span>端口</span>
+        <input class="inp" type="number" min="1" max="65535" data-network-port value="${config.port ?? ''}" placeholder="7890">
+      </label>
+      <label class="settings-field"><span>用户名</span>
+        <input class="inp" data-network-username value="${esc(config.username)}" autocomplete="off">
+      </label>
+      <label class="settings-field"><span>密码</span>
+        <input class="inp" type="password" data-network-password autocomplete="new-password" placeholder="${config.hasPassword ? '留空保持不变' : '可选'}">
+      </label>
+    </div>
+    <p class="settings-note">只支持 HTTP/HTTPS 代理，不支持 SOCKS5/PAC。代理同时作用于文本、生图和汇率请求；代理不可用时 AI 会明确报错，不会静默直连。直连模式会清除旧环境变量。</p>
+    <div class="model-save-row">
+      <button class="btn btn-primary" data-action="save-network-settings" ${state.networkConfigSaving ? 'disabled' : ''}>${state.networkConfigSaving ? '保存中…' : '保存代理配置'}</button>
+      <button class="btn btn-sm" data-action="test-network" ${state.networkTesting ? 'disabled' : ''}>${state.networkTesting ? '测试中…' : '测试连接'}</button>
+      <button class="btn btn-sm" data-action="reload-network-settings">刷新</button>
+    </div>
+    ${testText ? `<p class="settings-note">${testText}</p>` : ''}`;
+}
+
+async function loadSystemInfo(force = false) {
+  if (state.systemInfoLoading) return;
+  if (state.systemInfo && !force) return;
+  state.systemInfoLoading = true;
+  state.systemInfoError = null;
+  if (document.querySelector('#settingsOverlay')?.classList.contains('show')) renderSettings();
+  try {
+    state.systemInfo = await api('/api/system/data-dir');
+  } catch (error) {
+    state.systemInfoError = { message: error.message || '读取数据目录失败', code: error.body?.code };
+  } finally {
+    state.systemInfoLoading = false;
+    if (document.querySelector('#settingsOverlay')?.classList.contains('show')) renderSettings();
+  }
+}
+
+async function loadNetworkConfig(force = false) {
+  if (state.networkConfigLoading) return;
+  if (state.networkConfig && !force) return;
+  state.networkConfigLoading = true;
+  state.networkConfigError = null;
+  if (document.querySelector('#settingsOverlay')?.classList.contains('show')) renderSettings();
+  try {
+    state.networkConfig = await api('/api/settings/network');
+  } catch (error) {
+    state.networkConfigError = { message: error.message || '读取网络代理配置失败' };
+  } finally {
+    state.networkConfigLoading = false;
+    if (document.querySelector('#settingsOverlay')?.classList.contains('show')) renderSettings();
+  }
+}
+
+function collectNetworkForm() {
+  const value = (selector) => document.querySelector(selector)?.value?.trim() ?? '';
+  return {
+    mode: value('[data-network-mode]') === 'manual' ? 'manual' : 'direct',
+    host: value('[data-network-host]'),
+    port: value('[data-network-port]'),
+    username: value('[data-network-username]'),
+    password: value('[data-network-password]'),
+  };
+}
+
+async function saveNetworkSettingsFromForm() {
+  if (state.networkConfigSaving) return;
+  state.networkConfigSaving = true;
+  renderSettings();
+  try {
+    state.networkConfig = await api('/api/settings/network', {
+      method: 'POST',
+      body: JSON.stringify(collectNetworkForm()),
+    });
+    state.networkConfigError = null;
+    state.networkTest = null;
+    showToast(state.networkConfig.mode === 'manual' ? '已保存手动代理' : '已切换为直连');
+  } catch (error) {
+    showToast(error.message || '保存网络代理失败', true);
+  } finally {
+    state.networkConfigSaving = false;
+    renderSettings();
+  }
+}
+
+async function testNetworkSettings() {
+  if (state.networkTesting) return;
+  state.networkTesting = true;
+  renderSettings();
+  try {
+    state.networkTest = await api('/api/settings/network/test', {
+      method: 'POST',
+      body: JSON.stringify(collectNetworkForm()),
+    });
+  } catch (error) {
+    showToast(error.message || '测试连接失败', true);
+    state.networkTest = null;
+  } finally {
+    state.networkTesting = false;
+    renderSettings();
+  }
+}
+
 function renderSettings() {
   const categories = state.catalog?.categories ?? [];
   const platforms = state.catalog?.platforms ?? [];
@@ -628,6 +807,14 @@ function renderSettings() {
       ${renderModelSettings()}
     </section>
     <section class="settings-section">
+      <h3>数据目录</h3>
+      ${renderDataDirSettings()}
+    </section>
+    <section class="settings-section">
+      <h3>网络代理</h3>
+      ${renderNetworkSettings()}
+    </section>
+    <section class="settings-section">
       <h3>本地设置</h3>
       <p class="settings-note">主题、默认品类/平台和生图范围保存在本机浏览器。</p>
       <button class="btn btn-sm" data-action="reset-settings">恢复界面默认设置</button>
@@ -639,6 +826,8 @@ function openSettings() {
   settingsOpenedAt = Date.now();
   document.querySelector('#settingsOverlay')?.classList.add('show');
   void loadModelConfig(true);
+  void loadSystemInfo(true);
+  void loadNetworkConfig(true);
 }
 
 function closeSettings() {
@@ -2904,6 +3093,7 @@ async function submitRegenerate() {
 function jobStatusLabel(status) {
   if (status === 'succeeded') return '完成';
   if (status === 'partial') return '部分完成';
+  if (status === 'blocked') return '输入缺失';
   return '失败';
 }
 
@@ -2936,6 +3126,7 @@ function renderHistoryDetail(record) {
       <div><span>成图</span><b>${images.length} 张</b></div>
       <div><span>时间</span><b>${formatShanghaiDateTime(record.createdAt)}</b></div>
     </div>
+    ${record.resumeBlocked ? `<p class="context-empty">${esc(record.resumeBlocked)}</p>` : ''}
     <div class="sec-t">营销文案</div>
     ${renderHistoryMarketing(record)}
     <div class="sec-t">图位与成图 <span class="tag tag-direct">点击图片预览</span></div>
@@ -4152,6 +4343,38 @@ document.addEventListener('click', async (event) => {
   if (action === 'reset-settings') resetSettings();
   if (action === 'save-model-settings') await saveModelSettingsFromForm();
   if (action === 'reload-model-settings') await loadModelConfig(true);
+  if (action === 'reload-system-info') await loadSystemInfo(true);
+  if (action === 'reload-network-settings') await loadNetworkConfig(true);
+  if (action === 'save-network-settings') await saveNetworkSettingsFromForm();
+  if (action === 'test-network') await testNetworkSettings();
+  if (action === 'open-data-dir') {
+    try {
+      await api('/api/system/data-dir/open', { method: 'POST' });
+    } catch (error) {
+      showToast(error.message || '打开数据目录失败', true);
+    }
+    return;
+  }
+  if (action === 'change-data-dir') {
+    try {
+      const result = await api('/api/system/data-dir/select', { method: 'POST' });
+      if (result?.canceled) return;
+      showToast('正在重启并迁移数据目录…');
+    } catch (error) {
+      showToast(error.message || '更改数据目录失败', true);
+    }
+    return;
+  }
+  if (action === 'reset-data-dir') {
+    try {
+      const result = await api('/api/system/data-dir/reset', { method: 'POST' });
+      if (result?.canceled) return;
+      showToast('正在重启并恢复默认数据目录…');
+    } catch (error) {
+      showToast(error.message || '恢复默认数据目录失败', true);
+    }
+    return;
+  }
   if (action === 'load-demo') loadDemo();
   if (action === 'describe-product') await describeProductImages();
   if (action === 'remove-image') removeImage(target.dataset.id);
@@ -4407,6 +4630,30 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+/**
+ * 恢复不含 uploads 的备份后，历史成图会 404。
+ * 统一在这里把失效的 /uploads 图片换成占位块，避免整页裂图。
+ */
+function installImageFallback() {
+  document.addEventListener(
+    'error',
+    (event) => {
+      const img = event.target;
+      if (!(img instanceof HTMLImageElement) || img.dataset.fallbackApplied === '1') return;
+      const src = img.getAttribute('src') ?? '';
+      if (!src.startsWith('/uploads/')) return;
+      if (img.closest('.image-lightbox')) return;
+      img.dataset.fallbackApplied = '1';
+      const placeholder = document.createElement('span');
+      placeholder.className = 'img-missing';
+      placeholder.textContent = '图片缺失';
+      placeholder.title = '图片文件不在当前数据目录中，重新上传后可再次生成';
+      img.replaceWith(placeholder);
+    },
+    true,
+  );
+}
+
 async function boot() {
   try {
     state.catalog = await api('/api/catalog');
@@ -4445,4 +4692,5 @@ async function boot() {
   }
 }
 
+installImageFallback();
 void boot();

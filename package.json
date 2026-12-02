@@ -2,35 +2,38 @@
   "name": "ec-listing-foundry",
   "version": "0.1.0",
   "private": true,
-  "description": "套图工坊（ListingFoundry）· 电商主图与详情页工作台：品类包、模板、平台规则与生成计划",
+  "productName": "ListingFoundry",
+  "description": "套图工坊（ListingFoundry）· 单机版电商套图工作台：Electron + 本地 HTTP 服务 + SQLite",
+  "main": "dist/main.cjs",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "data:validate": "python3 scripts/validate_data.py",
     "data:manifest": "python3 scripts/validate_data.py --write-manifest",
     "data:check-all": "python3 scripts/resolve_plan.py --check-all",
     "dev": "tsx server/index.ts",
     "start": "tsx server/index.ts",
-    "db:generate": "prisma generate",
+    "dev:desktop": "pnpm build:desktop && electron .",
+    "build:desktop": "node scripts/build-desktop.mjs",
+    "dist:win": "pnpm build:desktop && electron-builder --win --x64",
+    "dist:linux": "pnpm build:desktop && electron-builder --linux --x64",
+    "dist:all": "pnpm build:desktop && electron-builder --win --linux --x64",
     "db:validate": "prisma validate",
-    "db:push": "prisma db push",
-    "db:migrate": "prisma migrate deploy",
-    "db:seed": "tsx prisma/seed.ts",
-    "db:seed:dry": "tsx prisma/seed.ts --dry-run",
+    "db:diff": "prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "ai:check": "python3 scripts/ai_integration_check.py"
   },
-  "prisma": {
-    "seed": "tsx prisma/seed.ts"
-  },
-  "dependencies": {
-    "@prisma/client": "^6.19.0",
-    "zod": "^3.24.1",
-    "dotenv": "^16.4.7"
-  },
   "devDependencies": {
     "@types/node": "^22.10.2",
+    "dotenv": "^16.4.7",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "^0.28.2",
     "prisma": "^6.19.0",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "zod": "^3.24.1"
   }
 }

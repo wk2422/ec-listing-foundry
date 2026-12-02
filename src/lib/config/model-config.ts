@@ -1,15 +1,14 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises';
-import path from 'node:path';
-
 import { z } from 'zod';
 
 import type { ImageProvider } from '../ai/types.js';
 import { resolveImageProvider } from '../ai/router.js';
 import { withTextUsageMeter } from '../billing/usage.js';
-import { prisma } from '../db/persist.js';
+import { readAppConfigSync, writeAppConfigSync } from '../db/app-config.js';
+import { isDbAvailable } from '../db/driver.js';
 import type { LlmProvider } from '../llm/types.js';
 import { resolveLlmProvider } from '../llm/router.js';
+import { applyNetworkEnv, getEffectiveNetworkConfig } from './network-config.js';
+import { configFilePath, decryptValue, encryptValue, readEncryptedFile, writeEncryptedFile } from './secure-store.js';
 
 export type TextProviderSettingId = 'deepseek' | 'sensenova' | 'openai' | 'proxy' | 'ark' | 'none';
 export type ImageProviderSettingId = 'task' | 'proxy' | 'openai' | 'ark' | 'sensenova' | 'auto';
@@ -18,8 +17,7 @@ const TEXT_PROVIDERS: TextProviderSettingId[] = ['deepseek', 'sensenova', 'opena
 const IMAGE_PROVIDERS: ImageProviderSettingId[] = ['task', 'proxy', 'openai', 'ark', 'sensenova', 'auto'];
 
 const CONFIG_KEY = 'model-config';
-const CONFIG_FILE = path.resolve(process.cwd(), 'data/config/models.enc');
-const SECRET_FILE = path.resolve(process.cwd(), 'data/config/.secret');
+const CONFIG_FILE_NAME = 'models.enc';
 
 const TextModelInputSchema = z.object({
   provider: z.enum(['deepseek', 'sensenova', 'openai', 'proxy', 'ark', 'none']),
@@ -273,89 +271,48 @@ function publicConfig(state: LoadedState, env: NodeJS.ProcessEnv): PublicModelCo
   };
 }
 
-let secretPromise: Promise<Buffer> | null = null;
-
-async function getConfigSecret(): Promise<Buffer> {
-  if (process.env.ECOM_CONFIG_SECRET) {
-    return createHash('sha256').update(process.env.ECOM_CONFIG_SECRET).digest();
-  }
-  if (!secretPromise) {
-    secretPromise = (async () => {
-      try {
-        const existing = await readFile(SECRET_FILE);
-        if (existing.length >= 32) return createHash('sha256').update(existing).digest();
-      } catch {
-        // 首次运行时生成
-      }
-      const secret = randomBytes(32);
-      await mkdir(path.dirname(SECRET_FILE), { recursive: true });
-      await writeFile(SECRET_FILE, secret, { mode: 0o600 });
-      await chmod(SECRET_FILE, 0o600).catch(() => undefined);
-      return createHash('sha256').update(secret).digest();
-    })();
-  }
-  return secretPromise;
-}
-
-async function encrypt(value: string): Promise<string> {
-  const key = await getConfigSecret();
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
-  const tag = cipher.getAuthTag();
-  return `v1:${iv.toString('base64url')}:${tag.toString('base64url')}:${encrypted.toString('base64url')}`;
-}
-
-async function decrypt(value: string): Promise<string | null> {
-  try {
-    const [version, ivRaw, tagRaw, body] = value.split(':');
-    if (version !== 'v1' || !ivRaw || !tagRaw || !body) return null;
-    const key = await getConfigSecret();
-    const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(ivRaw, 'base64url'));
-    decipher.setAuthTag(Buffer.from(tagRaw, 'base64url'));
-    return Buffer.concat([decipher.update(Buffer.from(body, 'base64url')), decipher.final()]).toString('utf8');
-  } catch {
-    return null;
-  }
-}
-
 let cachedState: LoadedState | null = null;
 let loadingState: Promise<LoadedState> | null = null;
 
 async function readLocal(): Promise<StoredModelConfig | null> {
+  const plain = await readEncryptedFile(configFilePath(CONFIG_FILE_NAME));
+  if (!plain) return null;
   try {
-    const encrypted = await readFile(CONFIG_FILE, 'utf8');
-    const plain = await decrypt(encrypted.trim());
-    if (!plain) return null;
     return JSON.parse(plain) as StoredModelConfig;
   } catch {
     return null;
   }
 }
 
+/** 仅测试使用：清空配置缓存，让数据库/路径变化生效。 */
+export function resetModelConfigCache(): void {
+  cachedState = null;
+  loadingState = null;
+}
+
 async function loadState(force = false): Promise<LoadedState> {
   if (!force && cachedState) return cachedState;
   if (!force && loadingState) return loadingState;
   loadingState = (async () => {
-    if (process.env.DATABASE_URL) {
+    const databaseAvailable = isDbAvailable();
+    if (databaseAvailable) {
       try {
-        const row = await prisma.appConfig.findUnique({ where: { key: CONFIG_KEY } });
+        const row = readAppConfigSync(CONFIG_KEY);
         if (row) {
-          const plain = await decrypt(row.valueEncrypted);
+          const plain = await decryptValue(row.valueEncrypted);
           if (plain) {
             const stored = JSON.parse(plain) as StoredModelConfig;
             return { stored, storage: 'database' as const, databaseAvailable: true };
           }
         }
-        return { stored: null, storage: 'env' as const, databaseAvailable: true };
       } catch {
         // 数据库/表不可用时回退本地加密文件
       }
     }
     const local = await readLocal();
     return local
-      ? { stored: local, storage: 'local' as const, databaseAvailable: false }
-      : { stored: null, storage: 'env' as const, databaseAvailable: false };
+      ? { stored: local, storage: 'local' as const, databaseAvailable }
+      : { stored: null, storage: 'env' as const, databaseAvailable };
   })();
   try {
     cachedState = await loadingState;
@@ -403,24 +360,18 @@ export async function saveModelConfig(
     updatedAt: new Date().toISOString(),
   };
 
-  const encrypted = await encrypt(JSON.stringify(stored));
+  const encrypted = await encryptValue(JSON.stringify(stored));
   let storage: StorageKind = 'local';
-  if (process.env.DATABASE_URL) {
+  if (isDbAvailable()) {
     try {
-      await prisma.appConfig.upsert({
-        where: { key: CONFIG_KEY },
-        create: { key: CONFIG_KEY, valueEncrypted: encrypted },
-        update: { valueEncrypted: encrypted },
-      });
+      writeAppConfigSync(CONFIG_KEY, encrypted);
       storage = 'database';
     } catch {
       // 落库失败时仍保留本地加密副本，保证设置不丢失
     }
   }
   if (storage !== 'database') {
-    await mkdir(path.dirname(CONFIG_FILE), { recursive: true });
-    await writeFile(CONFIG_FILE, encrypted, { mode: 0o600 });
-    await chmod(CONFIG_FILE, 0o600).catch(() => undefined);
+    await writeEncryptedFile(configFilePath(CONFIG_FILE_NAME), JSON.stringify(stored));
   }
   cachedState = { stored, storage, databaseAvailable: storage === 'database' };
   return publicConfig(cachedState, env);
@@ -481,6 +432,8 @@ export async function getRuntimeModelEnv(env: NodeJS.ProcessEnv = process.env): 
   const copy: NodeJS.ProcessEnv = { ...env };
   setTextEnv(copy, state.stored?.text ?? defaultTextConfig(env));
   setImageEnv(copy, state.stored?.image ?? defaultImageConfig(env));
+  // 网络代理与模型供应商解耦：系统设置保存的直连/手动代理在这里注入或清除。
+  applyNetworkEnv(copy, await getEffectiveNetworkConfig(env));
   return copy;
 }
 
